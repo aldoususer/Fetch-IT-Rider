@@ -31,12 +31,10 @@ async function openRequest(tx: Prisma.TransactionClient, booking: Booking, reaso
 }
 async function chooseRiders(db: PrismaClient, booking: Booking, radiusKm: number) {
   const now = new Date();
-  const completedHistory: Prisma.BookingWhereInput = { status: 'DELIVERED' };
-  if (booking.type === 'DELIVERY') {
-    const { start, end } = philippineDay(now);
-    completedHistory.type = 'DELIVERY';
-    completedHistory.deliveredAt = { gte: start, lt: end };
-  }
+  const { start, end } = philippineDay(now);
+  const completedHistory: Prisma.BookingWhereInput = {
+    status: 'DELIVERED', type: booking.type, deliveredAt: { gte: start, lt: end },
+  };
   const latitudeRange = radiusKm / 110, longitudeRange = latitudeRange / Math.max(.01, Math.cos(booking.pickupLat * Math.PI / 180));
   const riders = await db.user.findMany({ where: { role: 'RIDER', isBanned: false, id: { notIn: booking.excludedRiderIds },
     riderProfile: { vehicleClass: booking.vehicleClass }, riderPresence: { ...freshPresenceWhere(now), lat: { gte: booking.pickupLat - latitudeRange, lte: booking.pickupLat + latitudeRange }, lng: { gte: booking.pickupLng - longitudeRange, lte: booking.pickupLng + longitudeRange } },
@@ -121,7 +119,8 @@ export async function advanceAutomaticMatching(db: PrismaClient, bookingId: stri
       await tx.booking.update({ where: { id: bookingId }, data: { status: 'MATCHED', riderId: candidate.id, matchedAt: now, assignmentExpiresAt: until } });
       await tx.riderPresence.update({ where: { userId: candidate.id }, data: { lastOfferAt: now } });
       const ranking = candidates.every(rider => rider.pickupEtaSeconds !== null) ? 'ROAD_ETA' : 'DISTANCE';
-      const priority = booking.type === 'DELIVERY' ? 'fewer completed deliveries today (PH time)' : 'fewer completed bookings';
+      const service = booking.type === 'DELIVERY' ? 'deliveries' : 'passenger rides';
+      const priority = `fewer completed ${service} today (PH time)`;
       await tx.autoDispatch.update({ where: { bookingId }, data: {
         phase: 'OFFERED', attempts: { increment: 1 }, nextAt: until,
         pickupEtaSeconds: ranking === 'ROAD_ETA' ? candidate.pickupEtaSeconds : null, ranking,

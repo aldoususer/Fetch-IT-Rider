@@ -28,7 +28,7 @@ test('an expired offer transfers to another rider for 45 seconds and excludes th
  const h = harness({ attempts: 1, riders: [rider('missed'), rider('next')] }); const start = Date.now(); await h.run(); assert.equal(h.booking.riderId, 'next'); assert.equal(h.booking.status, 'MATCHED'); assert.equal(h.dispatch.phase, 'OFFERED'); assert.deepEqual(h.reservations, ['next']); assert(h.booking.assignmentExpiresAt.getTime() >= start + 45000); assert(h.booking.assignmentExpiresAt.getTime() <= Date.now() + 45000); assert(h.booking.excludedRiderIds.includes('missed'));
 });
 test('unexpired offers and cancelled jobs cannot be reassigned', async () => { const waiting = harness({ expired: false }), cancelled = harness({ status: 'CANCELLED' }); await waiting.run(); await cancelled.run(); assert.equal(waiting.booking.riderId, 'missed'); assert.equal(waiting.tasks.length, 0); assert.equal(cancelled.dispatch.phase, 'DONE'); assert.equal(cancelled.tasks.length, 0); });
-test('delivery offers rank by completed deliveries since Philippine midnight, while passenger rides keep the existing count', async () => {
+test('offers rank by completions of their own service since Philippine midnight', async () => {
  async function offer(type, time) {
   const timestamp = Date.parse(time);
   class Clock extends Date {
@@ -40,33 +40,30 @@ test('delivery offers rank by completed deliveries since Philippine midnight, wh
   close.riderPresence.locationAt = new Clock();
   farther.riderPresence.locationAt = new Clock();
   farther.riderPresence.lng += .02;
-  close.history = [job('DELIVERY', '2026-11-22T16:00:00Z')];
+  close.history = [job(type, '2026-11-22T16:00:00Z')];
   farther.history = [
-   job('DELIVERY', '2026-11-22T15:59:59.999Z'),
-   job('RIDE', '2026-11-23T08:00:00Z'),
-   job('DELIVERY', '2026-11-23T09:00:00Z', 'CANCELLED'),
+   job(type, '2026-11-22T15:59:59.999Z'),
+   job(type === 'RIDE' ? 'DELIVERY' : 'RIDE', '2026-11-23T08:00:00Z'),
+   job(type, '2026-11-23T09:00:00Z', 'CANCELLED'),
   ];
   const h = harness({ status: 'PENDING', phase: 'SEARCHING', attempts: 0, riders: [close, farther], type, clock: Clock });
   await h.run();
   return h;
  }
- const delivery = await offer('DELIVERY', '2026-11-23T15:59:59.999Z');
- assert.equal(delivery.booking.riderId, 'farther');
- const [filter] = delivery.completionFilters;
- assert.equal(filter.type, 'DELIVERY');
- assert.equal(filter.deliveredAt.gte.toISOString(), '2026-11-22T16:00:00.000Z');
- assert.equal(filter.deliveredAt.lt.toISOString(), '2026-11-23T16:00:00.000Z');
- assert.match(delivery.dispatch.lastReason, /completed deliveries today/);
+ for (const [type, reason] of [['DELIVERY', /completed deliveries today/], ['RIDE', /completed passenger rides today/]]) {
+  const beforeMidnight = await offer(type, '2026-11-23T15:59:59.999Z');
+  assert.equal(beforeMidnight.booking.riderId, 'farther');
+  const [filter] = beforeMidnight.completionFilters;
+  assert.equal(filter.status, 'DELIVERED');
+  assert.equal(filter.type, type);
+  assert.equal(filter.deliveredAt.gte.toISOString(), '2026-11-22T16:00:00.000Z');
+  assert.equal(filter.deliveredAt.lt.toISOString(), '2026-11-23T16:00:00.000Z');
+  assert.match(beforeMidnight.dispatch.lastReason, reason);
 
- const afterMidnight = await offer('DELIVERY', '2026-11-23T16:00:00Z');
- assert.equal(afterMidnight.booking.riderId, 'closer');
- assert.equal(afterMidnight.completionFilters[0].deliveredAt.gte.toISOString(), '2026-11-23T16:00:00.000Z');
-
- const ride = await offer('RIDE', '2026-11-23T15:59:59.999Z');
- assert.equal(ride.booking.riderId, 'closer');
- assert.equal(ride.completionFilters[0].status, 'DELIVERED');
- assert.equal(ride.completionFilters[0].type, undefined);
- assert.equal(ride.completionFilters[0].deliveredAt, undefined);
+  const afterMidnight = await offer(type, '2026-11-23T16:00:00Z');
+  assert.equal(afterMidnight.booking.riderId, 'closer');
+  assert.equal(afterMidnight.completionFilters[0].deliveredAt.gte.toISOString(), '2026-11-23T16:00:00.000Z');
+ }
 });
 test('late open-request pushes are suppressed for excluded riders but allowed for new riders', async () => {
  const booking = { status: 'PENDING', riderId: null, excludedRiderIds: ['missed', 'declined'], paymentMethod: 'CASH', dispatch: { phase: 'OPEN' } }; let eligibilityReads = 0;
