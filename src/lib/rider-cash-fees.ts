@@ -1,6 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { readFareSnapshot } from "./fare-policy";
-import { amountInCents, confirmationsMatch } from "./payment-policy";
+import { amountInCents, cashDueForBooking, confirmationsMatch, rewardCoversFare } from "./payment-policy";
 
 export async function readCashFeeTotals(db: Pick<Prisma.TransactionClient, "booking">, riderId: string) {
   const bookings = await db.booking.findMany({
@@ -9,18 +9,20 @@ export async function readCashFeeTotals(db: Pick<Prisma.TransactionClient, "book
       status: "DELIVERED",
       paymentMethod: "CASH",
       paymentStatus: "PAID",
-      customerPaidAt: { not: null },
-      riderReceivedAt: { not: null },
+      OR: [{ customerPaidAt: { not: null }, riderReceivedAt: { not: null } }, { type: "RIDE", rewardStamps: 20 }],
     },
-    select: { totalFare: true, fareBreakdown: true, customerPaidAmount: true, riderReceivedAmount: true },
+    select: { type: true, totalFare: true, fareBreakdown: true, rewardDiscount: true, rewardStamps: true, customerPaidAmount: true, riderReceivedAmount: true },
   });
   let collectedCents = 0;
   let feeCents = 0;
+  let rewardCreditCents = 0;
   let faresNeedingReview = 0;
   for (const booking of bookings) {
     const total = booking.totalFare.toString();
     const cents = amountInCents(total);
-    if (cents === null || !confirmationsMatch(booking.customerPaidAmount?.toString(), booking.riderReceivedAmount?.toString(), total)) {
+    const cashDue = cashDueForBooking(total, booking.rewardDiscount);
+    const rewardPaid = booking.type === "RIDE" && rewardCoversFare(booking);
+    if (cents === null || (!rewardPaid && !confirmationsMatch(booking.customerPaidAmount?.toString(), booking.riderReceivedAmount?.toString(), cashDue))) {
       faresNeedingReview++;
       continue;
     }
@@ -30,17 +32,19 @@ export async function readCashFeeTotals(db: Pick<Prisma.TransactionClient, "book
       faresNeedingReview++;
       continue;
     }
-    // Legacy fares have no separately recorded fee.
-    collectedCents += cents;
-    feeCents += Math.round((fare?.bookingFee ?? 0) * 100);
+    const cash = Math.round(cashDue * 100);
+    const transport = cents - Math.round((fare?.bookingFee ?? 0) * 100);
+    collectedCents += cash;
+    feeCents += Math.max(0, cash - transport);
+    rewardCreditCents += Math.max(0, transport - cash);
   }
-  return { collectedCents, feeCents, faresNeedingReview };
+  return { collectedCents, feeCents, rewardCreditCents, faresNeedingReview };
 }
 
 export async function readRiderCashActivity(db: PrismaClient, riderId: string, page = 1) {
   const pageSize = 20;
   return db.$transaction(async tx => {
-    const { collectedCents, feeCents, faresNeedingReview } = await readCashFeeTotals(tx, riderId);
+    const { collectedCents, feeCents, rewardCreditCents, faresNeedingReview } = await readCashFeeTotals(tx, riderId);
     const ledger = await tx.riderFeeRemittance.aggregate({ where: { riderId }, _sum: { amount: true } });
     const remittedCents = Math.round(Number(ledger._sum.amount ?? 0) * 100);
     const history = await tx.riderFeeRemittance.findMany({
@@ -55,7 +59,8 @@ export async function readRiderCashActivity(db: PrismaClient, riderId: string, p
     });
     return {
       collected: collectedCents / 100,
-      riderEarnings: (collectedCents - feeCents) / 100,
+      riderEarnings: (collectedCents - feeCents + rewardCreditCents) / 100,
+      rewardCredits: rewardCreditCents / 100,
       bookingFees: feeCents / 100,
       remitted: remittedCents / 100,
       outstanding: Math.max(0, feeCents - remittedCents) / 100,

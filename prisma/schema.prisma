@@ -111,6 +111,13 @@ enum PaymentStatus {
   FAILED
 }
 
+enum RewardSku {
+  MOTORCYCLE_DISCOUNT
+  TRICYCLE_DISCOUNT
+  CAR_DISCOUNT
+  STANDARD_RIDE
+}
+
 generator client {
   provider = "prisma-client-js"
 }
@@ -145,6 +152,7 @@ model User {
   adminAudits      AdminAudit[]
 
   bookingsAsCustomer     Booking[]                  @relation("CustomerBookings")
+  rewardVouchers         RewardVoucher[]
   bookingsAsRider        Booking[]                  @relation("RiderBookings")
   trackingUpdates        TrackingUpdate[]
   deliveryProofs         DeliveryProof[]
@@ -352,6 +360,9 @@ model Booking {
   cancellationReason  String?
   paymentMethod       PaymentMethod @default(CASH)
   paymentStatus       PaymentStatus @default(UNPAID)
+  rewardStamps        Int?
+  rewardDiscount      Decimal       @default(0) @db.Decimal(12, 2)
+  rewardVoucherId     String?
   customerPaidAmount  Decimal?      @db.Decimal(12, 2)
   riderReceivedAmount Decimal?      @db.Decimal(12, 2)
   customerPaidAt      DateTime?
@@ -385,6 +396,7 @@ model Booking {
   review            CustomerReview?
   supportTickets    SupportTicket[]
   paymentEvents     PaymentEvent[]
+  rewardVoucher     RewardVoucher?         @relation(fields: [rewardVoucherId], references: [id], onDelete: Restrict)
   demoCheckouts     DemoCheckout[]
   riderNotificationTasks RiderNotificationTask[]
   checkoutDraft     CheckoutDraft?
@@ -396,6 +408,19 @@ model Booking {
   @@index([type, createdAt])
   @@index([status, assignmentExpiresAt])
   @@index([paymentStatus, receiptEmailedAt, receiptEmailNextAttemptAt])
+  @@index([rewardVoucherId])
+}
+
+model RewardVoucher {
+  id          String    @id
+  customerId  String
+  sku         RewardSku
+  points      Int
+  createdAt   DateTime  @default(now())
+  customer    User      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  bookings    Booking[]
+
+  @@index([customerId, createdAt])
 }
 
 model DemoCheckout {

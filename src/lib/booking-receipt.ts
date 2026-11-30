@@ -10,7 +10,7 @@ type ReceiptBooking = Pick<Booking,
   "pickupLabel" | "dropoffLabel" | "vehicleClass" | "distanceKm" | "passengers" |
   "cargoWeightKg" | "baseFare" | "totalFare" | "currency" | "surgeMultiplier" |
   "paymentMethod" | "paymentStatus" | "paidAt" | "paymentReference" | "cancellationReason"
-> & { fareBreakdown?: unknown; customer: { name: string }; rider: { name: string } | null };
+  > & { fareBreakdown?: unknown; rewardDiscount?: Booking["rewardDiscount"]; customer: { name: string }; rider: { name: string } | null };
 
 const WIDTH = 360;
 const MARGIN = 28;
@@ -129,6 +129,8 @@ export async function buildBookingReceipt(booking: ReceiptBooking, issuedAt = ne
 
   section("FARE DETAILS");
   const total = Number(booking.totalFare);
+  const reward = Number(booking.rewardDiscount ?? 0);
+  const amountDue = Math.max(0, Math.round(total * 100) - Math.round(reward * 100)) / 100;
   const base = Number(booking.baseFare);
   // Use historical stored amounts; never recalculate an old receipt at today's rates.
   const savedFare = readFareSnapshot(booking.fareBreakdown, total);
@@ -155,20 +157,24 @@ export async function buildBookingReceipt(booking: ReceiptBooking, issuedAt = ne
     y += 20;
   }
 
+  if (reward > 0) {
+    row("Original fare", money(total));
+    row("Fetch-It reward", "-" + money(reward));
+  }
   y += 4;
   const totalTop = y;
   draws.push((page, height) => page.drawRectangle({
     x: MARGIN, y: height - totalTop - 62, width: contentWidth, height: 62, color: PALE,
   }));
-  drawText("TOTAL FARE", MARGIN + 14, y + 10, 8, bold, GREEN);
-  const totalText = money(total);
+  drawText(reward > 0 ? "CASH DUE" : "TOTAL FARE", MARGIN + 14, y + 10, 8, bold, GREEN);
+  const totalText = money(amountDue);
   const totalSize = Math.min(24, (contentWidth - 28) / bold.widthOfTextAtSize(totalText, 1));
   drawText(totalText, MARGIN + 14, y + 25, totalSize, bold, GREEN);
   y += 82;
   rule();
 
   section("PAYMENT");
-  row("Method", PAYMENT_METHOD_LABEL[booking.paymentMethod]);
+  row("Method", reward > 0 && amountDue === 0 ? "Fetch-It reward" : PAYMENT_METHOD_LABEL[booking.paymentMethod]);
   const simulated = isDemoPayment(booking.paymentMethod);
   // A checkout record is not evidence that money moved. Keep the settlement
   // factual without printing internal environment or payment-method names.

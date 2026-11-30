@@ -27,7 +27,8 @@ import { etaMinutes } from "@/lib/fare";
 import { buildTicketSnapshot, encodeTicket } from "@/lib/ticket";
 import { riderJobView } from "@/lib/job-privacy";
 import { isPortableChallenge, matchesChallenge } from "@/lib/delivery-challenge";
-import { deliveryPaymentError } from "@/lib/payments";
+import { deliveryPaymentError, settleCoveredReward } from "@/lib/payments";
+import { scheduleReceiptDelivery } from "@/lib/receipt-email";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -143,12 +144,16 @@ async function handlePATCH(req: NextRequest, { params }: Params) {
         ...(["ACCEPTED", "IN_TRANSIT"].includes(status) ? { etaMinutes: booking.etaMinutes ?? etaMinutes(booking.distanceKm, VEHICLES[booking.vehicleClass].speedKph) } : {}),
       } });
       if (status === "DELIVERED") await tx.riderProfile.update({ where: { userId: session.uid }, data: { totalDeliveries: { increment: 1 } } });
-      if (status === "DELIVERED") await settleDemoEarnings(tx, result);
+      if (status === "DELIVERED") {
+        await settleDemoEarnings(tx, result);
+        await settleCoveredReward(tx, result, { ...session, role: "RIDER" }, now);
+      }
       await recordBookingEvent(tx, id, { ...session, role: "RIDER" }, { action: status === "ACCEPTED" && !booking.riderId ? "ASSIGNED" : "STATUS_CHANGED", fromStatus: booking.status, toStatus: status, riderId: session.uid });
       return result;
     }, { maxWait: 10000, timeout: 20000 });
     if ("error" in updated) return NextResponse.json({ error: updated.error }, { status: updated.status });
     const detail = await timeBooking("db.response_detail", () => db.booking.findUniqueOrThrow({ where: { id }, include: { customer: { select: { id: true, name: true, phone: true } }, rider: { select: riderSelect } } }));
+    if (detail.status === "DELIVERED" && detail.paymentStatus === "PAID" && detail.rewardStamps === 20) scheduleReceiptDelivery(db);
     const snapshot = buildTicketSnapshot(detail);
     return NextResponse.json({ booking: { ...bookingView(detail), ticket: snapshot ? encodeTicket(snapshot) : null } });
   } catch (error) {

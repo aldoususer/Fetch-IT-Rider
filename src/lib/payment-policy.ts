@@ -22,18 +22,42 @@ export function confirmationsMatch(customer: unknown, rider: unknown, fare: unkn
   return total !== null && amountInCents(customer) === total && amountInCents(rider) === total;
 }
 
+export function cashDueForBooking(totalFare: unknown, rewardDiscount?: unknown) {
+  const fare = amountInCents(String(totalFare)) ?? 0;
+  const discount = amountInCents(String(rewardDiscount ?? 0)) ?? 0;
+  return Math.max(0, fare - discount) / 100;
+}
+
+export function rewardCoversFare(booking: { rewardStamps?: number | null; totalFare: unknown; rewardDiscount?: unknown }) {
+  const fare = amountInCents(String(booking.totalFare));
+  return booking.rewardStamps === 20 && fare !== null && amountInCents(String(booking.rewardDiscount)) === fare;
+}
+
 export function cashConfirmationAvailable(type: string, status: string, dropoffReachedAt?: unknown): boolean {
   if (type === "DELIVERY") return status === "DELIVERED" || (status === "IN_TRANSIT" && !!dropoffReachedAt);
   return ["ACCEPTED", "PICKED_UP", "IN_TRANSIT", "DELIVERED"].includes(status);
 }
 
-type CompletionPayment = { type: string; paymentMethod: string; paymentStatus: string; totalFare: unknown; customerPaidAmount: unknown; riderReceivedAmount: unknown; customerPaidAt: unknown; riderReceivedAt: unknown };
+export function customerPaymentVisible(type: string | undefined, status: string, dropoffConfirmedAt?: unknown): boolean {
+  return type !== "RIDE" || status === "DELIVERED" || !!dropoffConfirmedAt;
+}
+
+export function canCorrectCustomerCash(booking: { type: string; paymentStatus: string; totalFare: unknown; rewardDiscount?: unknown; customerPaidAt: unknown; riderReceivedAt: unknown; customerPaidAmount: unknown; riderReceivedAmount: unknown }): boolean {
+  // A legacy customer entry is correctable only when the driver's own
+  // recorded confirmation independently agrees with the booked fare.
+  const fare = amountInCents(cashDueForBooking(booking.totalFare, booking.rewardDiscount));
+  return booking.type === "RIDE" && booking.paymentStatus === "PENDING" && !!booking.customerPaidAt && !!booking.riderReceivedAt && fare !== null &&
+    booking.customerPaidAmount != null && amountInCents(booking.customerPaidAmount) !== fare && amountInCents(booking.riderReceivedAmount) === fare;
+}
+
+type CompletionPayment = { type: string; paymentMethod: string; paymentStatus: string; totalFare: unknown; rewardStamps?: number | null; rewardDiscount?: unknown; customerPaidAmount: unknown; riderReceivedAmount: unknown; customerPaidAt: unknown; riderReceivedAt: unknown };
 export function completionPaymentError(booking: CompletionPayment): string | null {
   const service = booking.type === 'RIDE' ? 'ride' : 'delivery';
   if (booking.paymentMethod !== 'CASH') return isDemoPayment(booking.paymentMethod) && booking.paymentStatus === 'PAID' ? null : `Payment must be confirmed before completing this ${service}.`;
+  if (booking.type === 'RIDE' && rewardCoversFare(booking) && booking.paymentStatus !== 'REFUNDED') return null;
   if (!booking.riderReceivedAt) return booking.type === 'RIDE' ? 'Confirm that you received the cash payment before completing this ride.' : 'Confirm that you received the cash payment at drop-off before completing delivery.';
   if (!booking.customerPaidAt) return `Wait for the customer to confirm their cash payment before completing ${service}.`;
-  if (booking.paymentStatus !== "PAID" || !confirmationsMatch(String(booking.customerPaidAmount), String(booking.riderReceivedAmount), String(booking.totalFare))) return `The cash confirmations must match the fare before ${service} can be completed. Contact support to correct a payment.`;
+  if (booking.paymentStatus !== "PAID" || !confirmationsMatch(String(booking.customerPaidAmount), String(booking.riderReceivedAmount), cashDueForBooking(booking.totalFare, booking.rewardDiscount))) return `The cash confirmations must match the fare before ${service} can be completed. Contact support to correct a payment.`;
   return null;
 }
 export function deliveryCashCompletionError(booking: CompletionPayment): string | null {

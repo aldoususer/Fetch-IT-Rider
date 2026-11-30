@@ -32,6 +32,9 @@ export function RiderCashActivity({ riderId }: { riderId: string }) {
         <div className="flex flex-wrap justify-between gap-x-3 text-muted-foreground">
           <dt>Cash collected</dt><dd className="tabular-nums">{pesos.format(totals.collected)}</dd>
         </div>
+        {totals.rewardCredits > 0 && <div className="flex flex-wrap justify-between gap-x-3 text-muted-foreground">
+          <dt>Fetch-It reward credits accrued</dt><dd className="tabular-nums">{pesos.format(totals.rewardCredits)}</dd>
+        </div>}
       </dl>
       <h3 className="mt-4 border-t pt-3 font-semibold">Fetch-It booking fees</h3>
       <dl className="mt-2 space-y-2">
@@ -49,6 +52,7 @@ export function RiderCashActivity({ riderId }: { riderId: string }) {
         </div>}
       </dl>
       <p className="mt-3 text-xs text-muted-foreground">Totals cover all confirmed, completed cash jobs and the payments Fetch-It has recorded.</p>
+      {totals.rewardCredits > 0 && <p className="mt-2 text-xs text-muted-foreground">Reward credits are the portion of your earnings covered by Fetch-It. Contact support for payout details.</p>}
       {totals.faresNeedingReview > 0 && <p className="mt-2 text-xs text-muted-foreground">Some cash bookings need payment or fare details verified before they can be included.</p>}
       <details className="mt-3">
         <summary className="min-h-12 cursor-pointer py-3 font-medium">Remittance history</summary>

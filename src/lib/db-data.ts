@@ -33,6 +33,7 @@ export function publicUser(user: RiderData & { id: string; name: string; email: 
 
 type Money = number | Prisma.Decimal;
 type BookingData = { receiptEmailQueuedAt?: Date | null; receiptEmailedAt?: Date | null; receiptEmailLeaseUntil?: Date | null; receiptEmailAttempts?: number; receiptEmailNextAttemptAt?: Date; excludedRiderIds?: string[]; baseFare?: Money; totalFare?: Money; surgeMultiplier?: Money; customerPaidAmount?: Money | null; riderReceivedAmount?: Money | null; demoCommission?: Money | null; demoRiderEarnings?: Money | null; rider?: (RiderData & { id?: string; name: string; phone: string | null }) | null;
+  rewardDiscount?: Money;
   liveLocation?: { lat: number; lng: number; createdAt: Date } | null;
   deliveryProofs?: { id: string; bookingId: string; proofType: string; photoUrl: string | null }[] };
 export function bookingView<T extends BookingData>(booking: T) {
@@ -47,6 +48,7 @@ export function bookingView<T extends BookingData>(booking: T) {
     ...(booking.riderReceivedAmount !== undefined ? { riderReceivedAmount: booking.riderReceivedAmount === null ? null : Number(booking.riderReceivedAmount) } : {}),
     ...(booking.baseFare !== undefined ? { baseFare: Number(booking.baseFare) } : {}),
     ...(booking.totalFare !== undefined ? { totalFare: Number(booking.totalFare) } : {}),
+    ...(booking.rewardDiscount !== undefined ? { rewardDiscount: Number(booking.rewardDiscount) } : {}),
     ...(booking.surgeMultiplier !== undefined ? { surgeMultiplier: Number(booking.surgeMultiplier) } : {}),
     ...(booking.rider !== undefined ? { rider: booking.rider ? riderView(booking.rider) : null } : {}),
     ...(liveLocation !== undefined ? { trackingUpdates: liveLocation ? [liveLocation] : [] } : {}),

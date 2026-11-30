@@ -19,6 +19,7 @@ import { RiderAccountProfile } from "./rider-account-profile";
 import { SlowRequestFeedback } from "../shared/slow-request-feedback";
 import { ProofCapture, type ProofState } from "./proof-capture";
 import { riderEarningsForBooking } from "@/lib/fare-policy";
+import { cashDueForBooking } from "@/lib/payment-policy";
 import { rideConfirmationError } from "@/lib/ride-confirmation-policy";
 import { validRoutePoint } from "@/lib/road-routing";
 
@@ -581,14 +582,15 @@ function JobCard({ job, isAvailable, upcoming = false, onOpen }: { job: Job; isA
   const timing=jobTiming(job), stop=nextJobStop(job);
   const fare = riderShare(job);
   const cash = job.paymentMethod === 'CASH';
-  const separateCash = cash && Math.round(job.totalFare * 100) !== Math.round(fare * 100);
+  const cashDue = cashDueForBooking(job.totalFare, job.rewardDiscount);
+  const separateCash = cash && (cashDue === 0 || Math.round(cashDue * 100) !== Math.round(fare * 100));
   return <Card className="rd-job-card">
     <CardHeader><div className="rd-card-meta"><JobTypeBadge type={job.type}/>
       {job.status==='MATCHED' && <OfferCountdown expiresAt={job.assignmentExpiresAt}/>}
       {!isAvailable && <StatusBadge status={job.status} type={job.type==='RIDE'?'RIDE':'DELIVERY'} label={job.type==='RIDE' && job.status==='PICKED_UP' ? 'Pickup code verified' : undefined}/>}
     </div></CardHeader>
     <CardContent>
-      {isAvailable && <div className="rd-card-facts rd-card-fare"><strong>₱{fare.toFixed(2)}<small>{cash && !separateCash ? 'You earn · collect in cash' : 'You earn'}</small></strong>{separateCash && <span className="rd-collect-total">Cash to collect ₱{job.totalFare.toFixed(2)}</span>}<span>{job.distanceKm} km trip</span></div>}
+      {isAvailable && <div className="rd-card-facts rd-card-fare"><strong>₱{fare.toFixed(2)}<small>{cash && !separateCash ? 'You earn · collect in cash' : 'You earn'}</small></strong>{separateCash && <span className="rd-collect-total">{cashDue === 0 ? 'No cash to collect' : `Cash to collect ₱${cashDue.toFixed(2)}`}</span>}<span>{job.distanceKm} km trip</span></div>}
       <dl className="rd-itinerary rd-card-route">
         {isAvailable ? <><div><dt>Pickup</dt><dd>{compactAddress(job.pickupLabel)}</dd></div><div><dt>Drop-off</dt><dd>{compactAddress(job.dropoffLabel)}</dd></div></> :
           <div><dt>Next stop · {stop.label}</dt><dd>{compactAddress(stop.address)}</dd></div>}

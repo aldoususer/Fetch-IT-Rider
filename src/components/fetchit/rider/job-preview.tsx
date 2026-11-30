@@ -4,6 +4,7 @@ import { ChevronDown, Clock, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { formatJobTime, isUpcomingJob, jobTiming, type RiderJob } from '@/lib/rider-workspace';
 import { riderEarningsForBooking, readFareSnapshot } from '@/lib/fare-policy';
+import { cashDueForBooking } from '@/lib/payment-policy';
 import { travelTimeRange } from '@/lib/eta-policy';
 import { JobRouteMap } from './job-route-map';
 import { OfferCountdown } from './offer-countdown';
@@ -23,7 +24,8 @@ export function JobPreview({ job, onAccept, onReleased, acceptanceBlock }: { job
   const savedFare = readFareSnapshot(job.fareBreakdown, job.totalFare);
   const passengers = job.passengers ?? 1;
   const cash = job.paymentMethod === 'CASH';
-  const separateCash = cash && Math.round(job.totalFare * 100) !== Math.round(fare * 100);
+  const cashDue = cashDueForBooking(job.totalFare, job.rewardDiscount);
+  const separateCash = cash && (cashDue === 0 || Math.round(cashDue * 100) !== Math.round(fare * 100));
   const unavailable = expired ? 'Offer expired.' : acceptanceBlock || error;
   return <div className="rd-flow">
     <div className="rd-flow-body rd-offer-body">
@@ -31,7 +33,7 @@ export function JobPreview({ job, onAccept, onReleased, acceptanceBlock }: { job
         <div><p className="rd-help">{cash && !separateCash ? 'You earn · collect in cash' : 'You earn'}</p><strong>₱{fare.toFixed(2)}</strong></div>
         {job.status==='MATCHED' && <OfferCountdown expiresAt={job.assignmentExpiresAt}/>}
       </div>
-      {separateCash && <p className="rd-help">Cash to collect <strong>₱{job.totalFare.toFixed(2)}</strong></p>}
+      {separateCash && <p className="rd-help">{cashDue === 0 ? "Fetch-It reward · no cash to collect" : <>Cash to collect <strong>₱{cashDue.toFixed(2)}</strong></>}</p>}
       <dl className="rd-itinerary"><div><dt>Pickup</dt><dd>{job.pickupLabel}</dd></div><div><dt>Drop-off</dt><dd>{job.dropoffLabel}</dd></div></dl>
       <p className="rd-help">{job.distanceKm} km trip · {job.type === 'RIDE' ? `${passengers} ${passengers === 1 ? 'passenger' : 'passengers'}` : `${job.cargoWeightKg} kg cargo`}{job.dispatch?.pickupEtaSeconds != null && ` · About ${travelTimeRange(job.dispatch.pickupEtaSeconds)} min to pickup`}</p>
       {(upcoming || ['overdue','older'].includes(timing.kind)) && <p className={`rd-timing is-${timing.kind}`}><Clock size={16} aria-hidden="true"/>{timing.label}</p>}

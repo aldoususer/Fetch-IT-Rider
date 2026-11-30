@@ -4,8 +4,8 @@ import { savedMutation } from "@/lib/booking-mutation-client";
 import { useEffect, useRef, useState } from "react";
 import { readFareSnapshot } from "@/lib/fare-policy";
 import { Button } from "@/components/ui/button";
-import { PAYMENT_STATUS_LABEL, PAYMENT_METHOD_LABEL, cashConfirmationAvailable, completionPaymentError, deliveryCashCompletionError, isDemoPayment, type PaymentMethod, type PaymentStatus } from "@/lib/payment-policy";
-type PaymentBooking = { fareBreakdown?: unknown; type: string; dropoffReachedAt: string | null; paymentMethod: PaymentMethod; paymentStatus: PaymentStatus; status: string; totalFare: number; customerPaidAmount: number | null; riderReceivedAmount: number | null; customerPaidAt: string | null; riderReceivedAt: string | null; paidAt: string | null; paymentReference: string | null; demoCommissionBps: number | null; demoCommission: number | null; demoRiderEarnings: number | null; demoPayoutAt: string | null; demoPayoutReference: string | null };
+import { PAYMENT_STATUS_LABEL, PAYMENT_METHOD_LABEL, cashConfirmationAvailable, cashDueForBooking, completionPaymentError, deliveryCashCompletionError, isDemoPayment, rewardCoversFare, type PaymentMethod, type PaymentStatus } from "@/lib/payment-policy";
+type PaymentBooking = { fareBreakdown?: unknown; type: string; dropoffReachedAt: string | null; paymentMethod: PaymentMethod; paymentStatus: PaymentStatus; status: string; totalFare: number; rewardDiscount?: number; rewardStamps?: number | null; customerPaidAmount: number | null; riderReceivedAmount: number | null; customerPaidAt: string | null; riderReceivedAt: string | null; paidAt: string | null; paymentReference: string | null; demoCommissionBps: number | null; demoCommission: number | null; demoRiderEarnings: number | null; demoPayoutAt: string | null; demoPayoutReference: string | null };
 export type PaymentAction = { formId: string; label: string; disabled: boolean; busy: boolean };
 export function PaymentCard({ bookingId, role, readOnly = false, summaryOnly = false, embedded = false, actionsDisabled = false, onActionFailure, onPaymentReady, onPaymentAction }: { bookingId: string; role: "CUSTOMER" | "RIDER"; readOnly?: boolean; summaryOnly?: boolean; embedded?: boolean; actionsDisabled?: boolean; onActionFailure?: () => void; onPaymentReady?: (ready: boolean) => void; onPaymentAction?: (action: PaymentAction | null) => void }) {
   const [booking, setBooking] = useState<PaymentBooking | null>(null);
@@ -15,7 +15,9 @@ export function PaymentCard({ bookingId, role, readOnly = false, summaryOnly = f
   const [notice, setNotice] = useState("");
   const pending = useRef(false);
   const version = useRef(0);
-  const fareAmount = booking ? Number(booking.totalFare).toFixed(2) : "";
+  const cashDue = booking ? cashDueForBooking(booking.totalFare, booking.rewardDiscount) : 0;
+  const isCovered = !!booking && rewardCoversFare(booking);
+  const fareAmount = booking ? cashDue.toFixed(2) : "";
   const confirmationAmount = role === "RIDER" ? fareAmount : amount;
   useEffect(() => { onPaymentReady?.(!readOnly && !busy && !error && !!booking && !completionPaymentError(booking) && (booking.type !== "DELIVERY" || booking.paymentMethod !== "CASH" || !!booking.dropoffReachedAt)); }, [booking, readOnly, busy, error, onPaymentReady]);
   useEffect(() => {
@@ -31,7 +33,7 @@ export function PaymentCard({ bookingId, role, readOnly = false, summaryOnly = f
         const response = await fetch(`/api/bookings/${bookingId}/payment`, { cache: "no-store", signal: controller.signal });
         const data = await response.json().catch(() => ({ error: 'Payment service is temporarily unavailable. Try again.' }));
         if (!response.ok) throw new Error(data.error || "Payment record unavailable.");
-        if (!controller.signal.aborted && !pending.current && requestVersion === version.current) { setBooking(data.booking); setError(""); if (role === "CUSTOMER" && first) { setAmount(Number(data.booking.totalFare).toFixed(2)); first = false; } }
+        if (!controller.signal.aborted && !pending.current && requestVersion === version.current) { setBooking(data.booking); setError(""); if (role === "CUSTOMER" && first) { setAmount(cashDueForBooking(data.booking.totalFare, data.booking.rewardDiscount).toFixed(2)); first = false; } }
       } catch (error) { if (!controller.signal.aborted && requestVersion === version.current) setError(error instanceof Error ? error.message : "Payment record unavailable."); }
       finally { refreshing = false; }
     }
@@ -45,8 +47,8 @@ export function PaymentCard({ bookingId, role, readOnly = false, summaryOnly = f
     if (pending.current || summaryOnly || actionsDisabled) return;
     if (!navigator.onLine) { setError("Reconnect to confirm payment."); return; }
     if (action === "cash_payment") {
-      if (!booking || !confirmationAmount) return;
-      if (role === "CUSTOMER" && Math.round(Number(confirmationAmount) * 100) !== Math.round(booking.totalFare * 100)) { setError(`The fare is ₱${fareAmount}. Confirm that exact amount, or contact support about a payment difference.`); return; }
+      if (!booking || isCovered || !confirmationAmount) return;
+      if (role === "CUSTOMER" && Math.round(Number(confirmationAmount) * 100) !== Math.round(cashDue * 100)) { setError(`Cash due is ₱${fareAmount}. Confirm that amount, or contact support about a payment difference.`); return; }
     }
     const timing = startBookingTiming(action);
     let outcome: "confirmed" | "recovered" | "failed" | "uncertain" = "uncertain";
@@ -75,10 +77,10 @@ export function PaymentCard({ bookingId, role, readOnly = false, summaryOnly = f
   const savedFare = booking ? readFareSnapshot(booking.fareBreakdown, booking.totalFare) : null;
   const demo = booking && isDemoPayment(booking.paymentMethod);
   const canCheckout = !summaryOnly && demo && role === "CUSTOMER" && ["PENDING", "MATCHED", "ACCEPTED"].includes(booking.status) && !["PAID", "REFUNDED"].includes(booking.paymentStatus);
-  const canConfirm = !summaryOnly && booking && booking.paymentMethod === "CASH" && cashConfirmationAvailable(booking.type, booking.status, booking.dropoffReachedAt) && !(embedded && role === 'RIDER' && booking.status !== 'IN_TRANSIT') && !confirmed && booking.paymentStatus !== "REFUNDED";
+  const canConfirm = !summaryOnly && booking && booking.paymentMethod === "CASH" && !isCovered && cashConfirmationAvailable(booking.type, booking.status, booking.dropoffReachedAt) && !(embedded && role === 'RIDER' && booking.status !== 'IN_TRANSIT') && !confirmed && booking.paymentStatus !== "REFUNDED";
   const deliveryCash = booking?.type === "DELIVERY" && booking.paymentMethod === "CASH";
   const canArrive = !summaryOnly && role === "RIDER" && deliveryCash && booking.status === "IN_TRANSIT" && !booking.dropoffReachedAt;
-  const mismatch = booking && booking.customerPaidAmount !== null && booking.riderReceivedAmount !== null && (booking.customerPaidAmount !== booking.riderReceivedAmount || booking.customerPaidAmount !== booking.totalFare);
+  const mismatch = booking && booking.customerPaidAmount !== null && booking.riderReceivedAmount !== null && (booking.customerPaidAmount !== booking.riderReceivedAmount || booking.customerPaidAmount !== cashDue);
   const docked = embedded && !!onPaymentAction;
   const formId = `payment-action-${bookingId}`;
   const actionKind = canArrive ? 'dropoff_arrival' : canConfirm ? 'cash_payment' : null;
@@ -89,8 +91,10 @@ export function PaymentCard({ bookingId, role, readOnly = false, summaryOnly = f
   }, [onPaymentAction, docked, readOnly, summaryOnly, actionKind, formId, actionLabel, actionDisabled, busy]);
   useEffect(() => () => onPaymentAction?.(null), [onPaymentAction]);
   if (readOnly) return <p className="text-xs text-muted-foreground">Reconnect to view the payment record.</p>;
+  if (isCovered) return <section className="space-y-2 text-sm" aria-label="Payment"><strong>Covered by Fetch-It rewards</strong><p>{booking.paymentStatus === "REFUNDED" ? "Reward refunded." : "No cash to collect."}</p></section>;
   return <section className={embedded ? "rd-payment-content space-y-3 text-sm" : "rounded-xl border p-4 space-y-3 text-sm"} aria-label="Payment" aria-busy={!booking && !error}>
     <div className="flex justify-between gap-2"><strong>{booking ? PAYMENT_METHOD_LABEL[booking.paymentMethod] : "Payment"}</strong><span role="status">{booking ? PAYMENT_STATUS_LABEL[booking.paymentStatus] : "Checking payment status…"}</span></div>
+    {!!booking?.rewardDiscount && <p>Fetch-It reward −₱{booking.rewardDiscount.toFixed(2)} · Cash due ₱{fareAmount}</p>}
     {savedFare && <details><summary>Fare breakdown</summary><dl className="space-y-1 text-sm"><div className="flex justify-between gap-3"><dt>{role === "RIDER" ? "Transport earnings" : "Transport fare"}</dt><dd>₱{savedFare.transportFare}</dd></div><div className="flex justify-between gap-3"><dt>Fetch-It booking fee</dt><dd>₱{savedFare.bookingFee}</dd></div><div className="flex justify-between gap-3 font-semibold"><dt>Total fare</dt><dd>₱{savedFare.totalFare}</dd></div></dl></details>}
     {summaryOnly && booking?.status === 'DELIVERED' && booking.paymentMethod === 'CASH' && (booking.paymentStatus !== 'PAID' || !booking.customerPaidAt || !booking.riderReceivedAt) && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3"><strong>{booking.type === 'RIDE' ? 'Ride completed' : 'Delivery completed'} · Payment confirmation incomplete</strong><p className="mt-1">This is the saved payment record, not a new request to collect cash. Contact support if it needs correction.</p></div>}
     {!embedded && !summaryOnly && booking?.type === 'RIDE' && booking.paymentMethod === 'CASH' && booking.status === 'IN_TRANSIT' && <p role="status" className="rounded-lg bg-muted/40 p-3">{!booking.riderReceivedAt ? role === 'RIDER' ? 'Confirm cash received after collecting the fare.' : 'Waiting for the rider to confirm cash received.' : !booking.customerPaidAt ? role === 'CUSTOMER' ? 'Confirm cash paid after handing the fare to the rider.' : 'Your cash confirmation is saved. Waiting for the customer to confirm payment.' : completionPaymentError(booking) ?? 'Cash payment confirmed by both sides. This ride can now be completed.'}</p>}
