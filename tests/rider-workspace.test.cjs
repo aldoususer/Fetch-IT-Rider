@@ -12,12 +12,12 @@ const appPolicy=load('src/lib/rider-application-policy.ts'),registration=load('s
 function nodes(node){return !node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(nodes):[node,...nodes(node.props?.children)];}
 function text(tree){return nodes(tree).flatMap(node=>[node.props?.children].flat().filter(value=>typeof value==='string'||typeof value==='number')).join(' ');}
 const cash={type:'DELIVERY',paymentMethod:'CASH',paymentStatus:'UNPAID',status:'IN_TRANSIT',dropoffReachedAt:'2026-10-30T01:00:00Z',totalFare:162,customerPaidAt:null,customerPaidAmount:null,riderReceivedAt:null,riderReceivedAmount:null,paidAt:null,paymentReference:null};
-function paymentHarness(record=cash,summaryOnly=false){
+function paymentHarness(record=cash,summaryOnly=false,role='RIDER'){
  const slots=[],effects=[],requests=[],handlers={};let index=0,getReply,postReply,intervals=0;
  const hooks={useState(initial){const i=index++;if(!(i in slots))slots[i]=typeof initial==='function'?initial():initial;return[slots[i],value=>{slots[i]=typeof value==='function'?value(slots[i]):value;}];},useRef(initial){const i=index++;return slots[i]??={current:initial};},useEffect(callback){const i=index++;if(!(i in slots)){slots[i]=true;effects.push(callback);}}};
  const runtime={jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})};
  const module=load('src/components/fetchit/shared/payment-card.tsx',{'react':hooks,'react/jsx-runtime':runtime,'@/components/ui/button':{Button:'button'},'@/lib/payment-policy':policy},{document:{hidden:false},navigator:{onLine:true},setInterval(){intervals++;return 1;},clearInterval(){},window:{addEventListener(name,fn){handlers[name]=fn;},removeEventListener(){},location:{assign(){}}},fetch:async(url,options={})=>{requests.push({url,...options});return options.method==='POST'?(postReply?.()??Response.json({booking:record})):(getReply?.()??Response.json({booking:record}));}});
- const render=()=>{index=0;return module.PaymentCard({bookingId:'fixture',role:'RIDER',summaryOnly});};render();effects.forEach(effect=>effect());
+ const render=()=>{index=0;return module.PaymentCard({bookingId:'fixture',role,summaryOnly});};render();effects.forEach(effect=>effect());
  return{render,requests,handlers,find:(type,label)=>nodes(render()).find(node=>node.type===type&&(!label||node.props.children===label)),setGet:fn=>getReply=fn,setPost:fn=>postReply=fn,get intervals(){return intervals;},async ready(){await new Promise(resolve=>setImmediate(resolve));render();}};
 }
 test('unknown availability is distinct from offline; next navigation follows the stage',()=>{
@@ -50,8 +50,55 @@ test('cash controls remain locked before arrival and appear only at the correct 
  for(const status of ['ACCEPTED','PICKED_UP','IN_TRANSIT']){const h=paymentHarness({...cash,status,dropoffReachedAt:null});await h.ready();assert.equal(h.find('form'),undefined,status);}
  const h=paymentHarness();await h.ready();assert(h.find('form'));assert.equal(h.find('button','I’m at drop-off'),undefined);
 });
-test('an amount different from the fare is explained before any POST',async()=>{
- const h=paymentHarness();await h.ready();h.find('input').props.onChange({target:{value:'100'}});await h.find('form').props.onSubmit({preventDefault(){}});assert.equal(h.requests.filter(r=>r.method==='POST').length,0);assert.match(text(h.render()),/fare is ₱162.00/);
+test('an amount entered by the customer that differs from the fare is explained before any POST',async()=>{
+ const h=paymentHarness(cash,false,'CUSTOMER');await h.ready();h.find('input').props.onChange({target:{value:'100'}});await h.find('form').props.onSubmit({preventDefault(){}});assert.equal(h.requests.filter(r=>r.method==='POST').length,0);assert.match(text(h.render()),/fare is ₱162.00/);
+});
+
+test('cash activity splits confirmed cash into rider earnings and saved fees with exact centavos', async () => {
+ const legacyFare = { pricingVersion: '2026-11-12', baseFare: 50, distanceFare: 4, weightFare: 0, surgeFare: 0, minimumAdjustment: 0, roundingAdjustment: 1, transportFare: 55, bookingFee: 5, totalFare: 60 };
+ const currentFare = { pricingVersion: '2026-11-24', baseFare: 50, distanceFare: 2.35, weightFare: 0, surgeFare: 0, minimumAdjustment: 0, transportFare: 52.35, bookingFee: 5, totalFare: 57.35 };
+ const confirmed = (total, fareBreakdown = null) => ({ totalFare: total, customerPaidAmount: total, riderReceivedAmount: total, fareBreakdown });
+ const bookings = [confirmed('60', legacyFare), confirmed('57.35', currentFare), confirmed('37.01'),
+   { ...confirmed('60', legacyFare), riderReceivedAmount: '50' },
+   confirmed('57.35', { ...currentFare, bookingFee: 6 })];
+ let session = null;
+ let queries = 0;
+ const cashFees = load('src/lib/rider-cash-fees.ts', {
+  './fare-policy': require('./helpers/fare-policy.cjs'), './payment-policy': policy,
+ });
+ const tx = { booking: { findMany: async ({ where }) => {
+   queries++;
+   assert.equal(where.riderId, 'rider-a');
+   assert.equal(where.status, 'DELIVERED');
+   assert.equal(where.paymentMethod, 'CASH');
+   assert.equal(where.paymentStatus, 'PAID');
+   assert.equal(where.customerPaidAt.not, null);
+   assert.equal(where.riderReceivedAt.not, null);
+   return bookings;
+ } }, riderFeeRemittance: {
+  aggregate: async ({ where }) => { assert.equal(where.riderId, 'rider-a'); return { _sum: { amount: '4.33' } }; },
+  findMany: async ({ where, take }) => {
+   assert.equal(where.riderId, 'rider-a');
+   assert.equal(take, 21);
+   return [{ id: 'entry-1', amount: '4.33', reference: 'RECEIPT-1', reason: null, createdAt: new Date('2026-11-30T01:00:00Z'), reverses: null, reversedBy: null }];
+  },
+ } };
+ const api = load('src/app/api/rider/cash-activity/route.ts', {
+  'next/server': { NextResponse: Response },
+  '@/lib/rider-cash-fees': cashFees,
+  '@/lib/rider-access': { getRiderSession: async () => session },
+  '@/lib/db': { db: { $transaction: (fn, options) => { assert.equal(options.isolationLevel, 'RepeatableRead'); return fn(tx); } } },
+ }, { Response });
+ const request = new Request('https://rider.test/api/rider/cash-activity');
+ assert.equal((await api.GET(request)).status, 401);
+ assert.equal(queries, 0);
+ session = { uid: 'rider-a', role: 'RIDER' };
+ const response = await api.GET(request);
+ assert.equal(response.headers.get('cache-control'), 'private, no-store');
+ assert.deepEqual(await response.json(), {
+   collected: 154.36, riderEarnings: 144.36, bookingFees: 10, remitted: 4.33, outstanding: 5.67, credit: 0, faresNeedingReview: 2, hasMoreHistory: false,
+   history: [{ id: 'entry-1', amount: 4.33, reference: 'RECEIPT-1', reason: null, createdAt: '2026-11-30T01:00:00.000Z', reversalOf: null, reversed: false }],
+ });
 });
 test('double taps send one confirmation, preserve pending state and explain the customer dependency',async()=>{
  const h=paymentHarness();await h.ready();let finish;h.setPost(()=>new Promise(resolve=>{finish=resolve;}));const form=h.find('form');const a=form.props.onSubmit({preventDefault(){}}),b=form.props.onSubmit({preventDefault(){}});assert.equal(h.requests.filter(r=>r.method==='POST').length,1);

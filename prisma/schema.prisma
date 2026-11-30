@@ -139,6 +139,7 @@ model User {
   riderPresence    RiderPresence?
   riderApplication RiderApplication?
   riderApprovals   RiderServiceApproval[]
+  feeRemittances   RiderFeeRemittance[]
   bookingEvents    BookingEvent[]
   supportMessages  SupportMessage[]
   adminAudits      AdminAudit[]
@@ -728,6 +729,24 @@ model AutoDispatch {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@index([phase, nextAt, workerUntil])
+}
+
+model RiderFeeRemittance {
+  id          String   @id @default(cuid())
+  riderId     String
+  amount      Decimal  @db.Decimal(12, 2)
+  reference   String?
+  reversesId  String?  @unique
+  reason      String?
+  recordedBy  String
+  createdAt   DateTime @default(now())
+
+  rider       User                @relation(fields: [riderId], references: [id], onDelete: Restrict)
+  reverses    RiderFeeRemittance? @relation("FeeRemittanceReversal", fields: [reversesId], references: [id], onDelete: Restrict)
+  reversedBy  RiderFeeRemittance? @relation("FeeRemittanceReversal")
+
+  @@unique([riderId, reference])
+  @@index([riderId, createdAt, id])
 }
 
 model RiderPresence {

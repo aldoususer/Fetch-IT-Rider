@@ -96,6 +96,7 @@ import { CancellationNotice } from './cancellation-notice';
 import type { CancellationSummary } from '@/lib/rider-cancellation-policy';
 import { riderNextAction } from '@/lib/rider-next-action';
 import { CustomerConfirmationChecklist } from './customer-confirmation-checklist';
+import { RiderCashActivity } from './rider-cash-activity';
 import "./rider-workspace.css";
 
 interface RiderStats {
@@ -110,7 +111,6 @@ interface RiderStats {
   trackingRequired?: boolean;
   matchingReady?: boolean;
   matchingPauseReason?: string;
-  earnings: number;
   demoEarnings: number;
   demoPaidOut: number;
   demoAwaitingPayout: number;
@@ -158,6 +158,7 @@ export function RiderDashboard() {
   const [statusPending, setStatusPending] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [stats, setStats] = useState<RiderStats | null>(null);
+  const [activityOpen, setActivityOpen] = useState(false);
   const [tab, setTab] = useState<JobTab>("available");
   const [jobLists, setJobLists] = useState<Partial<Record<string, Job[]>>>({});
   const [upcomingJobs, setUpcomingJobs] = useState<Job[]>([]);
@@ -416,11 +417,13 @@ export function RiderDashboard() {
         : tab==='history' ? <section className="rd-history-list" aria-label="Booking history">{visibleHistory.map(job=><JobHistoryRow key={job.id} job={job} onOpen={()=>openJob(job)}/>)}{!visibleHistory.length && <div className="rd-notice"><p>No bookings match this date or search. Try another date, address or status, or clear your filters.</p><Button variant="outline" className="min-h-12" onClick={clearHistoryFilters}>Clear filters</Button></div>}{jobs.length===100 && <p className="rd-help">{historyDate ? 'Showing up to 100 bookings matching this date.' : 'Searching your 100 most recent bookings.'}</p>}</section>
         : tab==='available' ? <>{jobs.some(job=>job.status==='MATCHED') && <section className="rd-offers" aria-labelledby="rider-offers-heading"><h2 id="rider-offers-heading">Offered to you</h2><div className="rd-jobs-grid">{jobs.filter(job=>job.status==='MATCHED').map(job=><JobCard key={job.id} job={job} isAvailable onOpen={()=>openJob(job)}/>)}</div></section>}{jobs.some(job=>job.status==='PENDING') && <section className="rd-open-requests" aria-labelledby="open-requests-heading"><h2 id="open-requests-heading">Open requests</h2><div className="rd-jobs-grid">{jobs.filter(job=>job.status==='PENDING').map(job=><JobCard key={job.id} job={job} isAvailable onOpen={()=>openJob(job)}/>)}</div></section>}</> : <div className="rd-jobs-grid">{jobs.map(job=><JobCard key={job.id} job={job} isAvailable={false} onOpen={()=>openJob(job)}/>)}</div>}
       {tab==='available' && !cancellationPaused && upcomingJobs.length>0 && <section className="rd-upcoming" aria-labelledby="upcoming-jobs-heading"><h2 id="upcoming-jobs-heading">Scheduled jobs</h2><div className="rd-jobs-grid">{upcomingJobs.map(job=><JobCard key={job.id} job={job} isAvailable upcoming onOpen={()=>openJob(job)}/>)}</div></section>}
-      <details id="rider-activity" tabIndex={-1} className="rd-day-summary"><summary><Activity size={18} aria-hidden="true"/>Your activity<ChevronDown size={18} aria-hidden="true"/></summary><div className="rd-stats">
+      <details id="rider-activity" tabIndex={-1} className="rd-day-summary" onToggle={event => setActivityOpen(event.currentTarget.open)}>
+        <summary><Activity size={18} aria-hidden="true"/>Your activity<ChevronDown size={18} aria-hidden="true"/></summary>
+        {activityOpen && user && <RiderCashActivity key={user.id} riderId={user.id}/>}
+        <div className="rd-stats">
         <StatCard icon={<Activity size={20}/>} label="Active jobs" value={stats?.activeJobs??0} loading={!stats}/>
         <StatCard icon={<CheckCircle2 size={20}/>} label="Completed" value={stats?.completedJobs??0} loading={!stats}/>
         <StatCard onClick={() => setProfileOpen(true)} icon={<Star size={20}/>} label="Customer rating" value={profile?.ratingCount?(profile.rating??0).toFixed(1):'No ratings yet'} loading={!stats}/>
-        <StatCard icon={<Wallet size={20}/>} label="Completed cash fares" value={'₱'+(stats?.earnings??0).toFixed(2)} loading={!stats}/>
       </div>{!!stats && (stats.demoEarnings>0||stats.demoAwaitingPayout>0||stats.demoPaidOut>0) && <div className="rd-notice"><p>Online test transactions · no money transferred</p><p>Earned ₱{stats.demoEarnings.toFixed(2)} · Awaiting review ₱{stats.demoAwaitingPayout.toFixed(2)} · Payouts ₱{stats.demoPaidOut.toFixed(2)}</p></div>}</details>
     </main>
     {onlineSetupOpen && <GoOnlineDialog open onOpenChange={setOnlineSetupOpen} isOnline={!!stats?.isOnline} onGoOffline={()=>toggleOnline(false, undefined, true)} notificationsReady={deviceNotificationsReady} enableNotifications={alerts.enableBrowser} onReady={async fix=>{await toggleOnline(true,fix);void loadStats();}}/>}
