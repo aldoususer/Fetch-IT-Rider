@@ -52,12 +52,16 @@ const acceptedRide = { ...base, status: 'ACCEPTED', customerPickupConfirmedAt: n
 
 test('manually entered six-digit pickup code preserves its leading zero', async () => {
  const h = flow(acceptedRide, { applyUpdates: true });
- h.find('Button', 'Enter pickup code').props.onClick();
+ h.find('PickupProgress').props.onArrivalChange(true);
+ assert(h.find('PickupQrScanner'));
+ assert.equal(h.find('Button', 'Verify code'), undefined);
+ h.find('Button', 'Enter 6-digit code').props.onClick();
+ assert.equal(h.find('PickupQrScanner'), undefined);
  h.find('Input').props.onChange({ target: { value: '01234' } });
  assert.equal(h.requests, 0);
- assert(h.find('Button', 'Verify pickup code').props.disabled);
+ assert(h.find('Button', 'Verify code').props.disabled);
  h.find('Input').props.onChange({ target: { value: '012345' } });
- const verification = h.find('Button', 'Verify pickup code').props.onClick();
+ const verification = h.find('Button', 'Verify code').props.onClick();
  assert.deepEqual(h.bodies, [{ status: 'PICKED_UP', otp: '012345' }]);
  h.finish(Response.json({ booking: { ...acceptedRide, status: 'PICKED_UP' } }));
  await verification;
@@ -67,8 +71,10 @@ test('manually entered six-digit pickup code preserves its leading zero', async 
 
 test('QR submits the scanned code once and advances only after successful verification', async () => {
  const h = flow(acceptedRide, { applyUpdates: true });
- h.find('Button', 'Enter pickup code').props.onClick();
+ h.find('PickupProgress').props.onArrivalChange(true);
+ h.find('Button', 'Enter 6-digit code').props.onClick();
  h.find('Input').props.onChange({ target: { value: '999999' } });
+ h.find('Button', 'Use QR instead').props.onClick();
  const scanner = h.find('PickupQrScanner');
  const verification = scanner.props.onScan('012345');
  scanner.props.onScan('012345');
@@ -78,7 +84,7 @@ test('QR submits the scanned code once and advances only after successful verifi
  h.finish(Response.json({ error: 'Pickup code did not match.' }, { status: 400 }));
  await verification;
  assert.equal(h.updates.length, 0);
- assert.equal(h.find('Input').props.value, '012345');
+ assert.equal(h.find('Input'), undefined);
  assert.match(text(h.render()), /Pickup code did not match/);
  const retry = h.find('PickupQrScanner').props.onScan('001234');
  h.finish(Response.json({ booking: { ...acceptedRide, status: 'PICKED_UP' } }));

@@ -37,14 +37,14 @@ export function PickupQrScanner({ bookingId, disabled, onScan }: {
     <div className="space-y-3">
       {active && !disabled ? <>
         <video ref={video} muted playsInline autoPlay aria-label="Pickup QR camera preview"
-          className="aspect-square max-h-72 w-full rounded-xl bg-black object-contain" />
-        <Button type="button" variant="outline" className="min-h-12 w-full" onClick={() => { setActive(false); setMessage(""); setError(null); }}>Stop scanning · Enter code instead</Button>
-      </> : <Button type="button" variant="outline" className="min-h-12 w-full" disabled={disabled}
+          className="aspect-square max-h-40 w-full rounded-xl bg-black object-contain" />
+        <Button type="button" variant="outline" className="min-h-12 w-full" onClick={() => { setActive(false); setMessage(""); setError(null); }}>Stop scanning</Button>
+      </> : <Button type="button" className="min-h-12 w-full" disabled={disabled}
         onClick={() => { setError(null); setMessage("Opening camera… Allow camera access when asked."); setActive(true); }}>
-        <ScanLine className="h-4 w-4" aria-hidden="true" /> {error ? 'Retry camera' : 'Scan pickup QR'}
+        <ScanLine className="h-4 w-4" aria-hidden="true" /> {error ? 'Retry camera' : 'Scan QR'}
       </Button>}
       {message && <p role="status" className="text-sm text-muted-foreground">{message}</p>}
-      {error && <div className="space-y-2"><p role="alert" className="text-sm text-destructive">{error}</p><Button type="button" variant="outline" className="min-h-12 w-full" onClick={() => { setActive(false); document.getElementById(`pickup-otp-${bookingId}`)?.focus(); }}>Enter six-digit code instead</Button></div>}
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </div>
   );
 }

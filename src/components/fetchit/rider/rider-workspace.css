@@ -278,6 +278,15 @@
 .rd-job-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .rd-job-options > a { margin: 0; }
 .rd-active-flow .rd-flow-actions { padding-inline: 16px; }
+.rd-pickup-verification { display: grid; gap: 8px; width: 100%; }
+.rd-pickup-verification button { min-height: 48px; }
+@media (max-width: 600px) {
+  .rd-active-flow[data-details-open] > .rd-active-map:not([data-expanded]) {
+    flex: 0 1 clamp(96px, calc(var(--rd-visible-height, 100dvh) * .34), 280px);
+  }
+  .rd-active-flow[data-details-open] > .rd-job-sheet { flex: 1 1 auto; }
+  .rd-active-flow[data-details-open] .rd-job-work { flex: 1 1 0; max-height: none; }
+}
 .rd-active-flow .rd-flow-actions:not(:has(button, .rd-action-feedback:not(:empty), .rd-pickup-progress:not([hidden]) p:not(:empty))) { display: none; }
 .rd-pickup-progress { display: grid; gap: 6px; }
 .rd-pickup-progress > p:empty { display: none; }
