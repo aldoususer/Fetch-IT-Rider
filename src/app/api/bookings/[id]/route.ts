@@ -1,6 +1,6 @@
 import { withBookingTelemetry, timeBooking, bookingFailure, recordBookingTiming } from "@/lib/booking-telemetry";
 import { bookingTransaction, timedDatabase } from "@/lib/booking-transaction";
-import { onlineLocationInput, dispatchSelect } from '@/lib/matching-policy';
+import { ACCEPT_LOCATION_MAX_MS, onlineLocationInput, dispatchSelect, usableMatchingLocation } from '@/lib/matching-policy';
 import { cookies } from 'next/headers';
 import { settleDemoEarnings } from "@/lib/demo-payments";
 import { completionPaymentError, isDemoPayment } from "@/lib/payment-policy";
@@ -100,7 +100,18 @@ async function handlePATCH(req: NextRequest, { params }: Params) {
         if (body.location !== undefined) {
           try { location = onlineLocationInput(body.location, Date.now()); } catch (failure) { throw new DispatchError((failure as Error).message, 400); }
         }
+        const useSharedLocation = body.useSharedLocation === true && !location;
+        if (useSharedLocation && (booking.status !== 'MATCHED' || booking.riderId !== session.uid)) {
+          throw new DispatchError('Share a fresh location before accepting this request.');
+        }
         await reserveAvailableRider(tx, session.uid, booking, now, false, { deviceId, location });
+        if (useSharedLocation) {
+          // The reservation holds the rider lock. A saved fix cannot be refreshed by accepting.
+          const presence = await tx.riderPresence.findUnique({ where: { userId: session.uid } });
+          if (presence?.onlineDeviceId !== deviceId || !usableMatchingLocation(presence, Date.now(), ACCEPT_LOCATION_MAX_MS)) {
+            throw new DispatchError('Your shared location is out of date on this device. Refresh location and try again.');
+          }
+        }
       } else {
         if (booking.riderId !== session.uid) throw new DispatchError("You are no longer assigned to this booking.", 403);
         const next: Record<string, string> = { ACCEPTED: "PICKED_UP", PICKED_UP: "IN_TRANSIT", IN_TRANSIT: "DELIVERED" };

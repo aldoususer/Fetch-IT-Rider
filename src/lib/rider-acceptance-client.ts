@@ -5,19 +5,19 @@ import { startBookingTiming } from './booking-client-timing';
 import { savedMutation } from './booking-mutation-client';
 
 export type AcceptancePhase = 'location' | 'accepting';
-export async function acceptRiderBooking(bookingId: string, userId: string, onPhase?: (phase: AcceptancePhase) => void): Promise<RiderJob> {
+export async function acceptRiderBooking(bookingId: string, userId: string, onPhase?: (phase: AcceptancePhase) => void, matchedOffer = false): Promise<RiderJob> {
   if (!('Notification' in window) || Notification.permission !== 'granted') throw new Error('Enable notifications through Go online before accepting jobs.');
   const timing = startBookingTiming('job_accept');
   let outcome: 'confirmed' | 'recovered' | 'failed' | 'uncertain' = 'failed';
   try {
   onPhase?.('location');
-  const location = await acceptanceLocation(userId);
+  const location = await acceptanceLocation(userId, matchedOffer);
   onPhase?.('accepting');
   let uncertain = true;
   try {
     const response = await fetch(`/api/bookings/${encodeURIComponent(bookingId)}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json', ...timing.headers }, signal: AbortSignal.timeout(25000),
-      body: JSON.stringify({ status: 'ACCEPTED', location }),
+      body: JSON.stringify({ status: 'ACCEPTED', ...(location ? { location } : { useSharedLocation: true }) }),
     });
     timing.response(response);
     uncertain = response.ok || response.status >= 500;

@@ -38,7 +38,7 @@ export function BrowserLocation({ userId, needed, availabilityKnown = true }: { 
       if (controller.signal.aborted) return;
       const coords = position.coords;
       if (![coords.latitude, coords.longitude, coords.accuracy].every(Number.isFinite) || Date.now() - position.timestamp > 30_000) return;
-      if (coords.accuracy > 100) { clearRiderLocation(userId); setError('Location is too approximate. Move outdoors and retry.'); return; }
+      if (coords.accuracy > 100) { setError('Location is too approximate. Move outdoors and retry.'); return; }
       const point: Fix = { lat: coords.latitude, lng: coords.longitude, accuracy: coords.accuracy, at: position.timestamp,
         ...(coords.speed != null && coords.speed >= 0 ? { speedKph: coords.speed * 3.6 } : {}),
         ...(coords.heading != null && Number.isFinite(coords.heading) ? { heading: coords.heading } : {}) };
@@ -47,7 +47,8 @@ export function BrowserLocation({ userId, needed, availabilityKnown = true }: { 
     };
     const onError = (failure: GeolocationPositionError) => {
       if (controller.signal.aborted) return;
-      clearRiderLocation(userId); latest.current = null; setFix(null); setSentAt(null);
+      if (failure.code === 1) clearRiderLocation(userId);
+      latest.current = null; setFix(null); setSentAt(null);
       setError(failure.code === 1 ? "Location permission denied. Allow location in your browser’s site settings, then retry." : failure.code === 2 ? "Your device could not determine its location. Turn on location services and retry." : "Location timed out. Move near a window or outdoors and retry.");
     };
     const options = { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 };

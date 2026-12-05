@@ -302,7 +302,7 @@ export function RiderDashboard() {
 
   async function accept(job: Job, onPhase?: (phase: AcceptancePhase) => void) {
     if (!user) throw new Error('Please sign in again.');
-    const data = { booking: await acceptRiderBooking(job.id, user.id, onPhase) };
+    const data = { booking: await acceptRiderBooking(job.id, user.id, onPhase, job.status === 'MATCHED') };
     jobsRequest.current++;
     toast({ title: "Job accepted", description: job.refCode });
     setJobLists(previous => ({ ...previous,
