@@ -10,27 +10,30 @@ function harness(url='https://rider.test/',saved){
  const api=exports.useRiderNavigation('rider-a',state=>states.push({...state}),()=>allow);effects.forEach(fn=>fn());
  return{api,window,history,states,entries,storage,setAllow(value){allow=value;}};
 }
-test('device Back closes job details first and restores the originating tab and scroll',()=>{const h=harness();h.window.scrollY=350;h.api.navigate('available','job-a');assert.equal(new URL(h.window.location.href).searchParams.get('job'),'job-a');h.history.back();assert.equal(h.states.at(-1).jobId,null);assert.equal(h.states.at(-1).tab,'available');assert.equal(h.states.at(-1).scrollY,350);assert.equal(h.history.state.__NA,true);});
+test('device Back closes job details first and restores the originating tab and scroll',()=>{const h=harness();h.window.scrollY=350;h.api.navigate('available','job-a');assert.equal(new URL(h.window.location.href).searchParams.get('job'),'job-a');h.history.back();assert.equal(h.states.at(-1).jobId,null);assert.equal(h.states.at(-1).tab,'dashboard');assert.equal(h.states.at(-1).scrollY,350);assert.equal(h.history.state.__NA,true);});
 test('a direct job link gets an in-app Back destination without losing its PWA source',()=>{const h=harness('https://rider.test/?source=pwa&tab=active&job=job-a');assert.equal(h.states.at(-1).jobId,'job-a');h.api.close();assert.equal(h.states.at(-1).jobId,null);assert.equal(h.states.at(-1).tab,'active');assert.equal(new URL(h.window.location.href).searchParams.get('source'),'pwa');});
 test('cancelling an unsaved-work warning preserves the mounted job and does not notify navigation',()=>{const h=harness();h.api.navigate('active','job-a');const before=h.states.length;h.setAllow(false);h.history.back();assert.equal(h.states.length,before);assert.equal(h.history.state.fetchitRider.jobId,'job-a');h.api.close();assert.equal(h.states.length,before);});
 test('Forward restores the same job and acceptance can replace the current detail entry',()=>{const h=harness();h.api.navigate('available','job-a');const length=h.entries.length;h.api.navigate('active','job-a',true);assert.equal(h.entries.length,length);h.history.back();assert.equal(h.states.at(-1).jobId,null);h.history.forward();assert.equal(h.states.at(-1).tab,'active');assert.equal(h.states.at(-1).jobId,'job-a');});
-test('tab changes restore their own scroll and store only view preferences',()=>{const h=harness();h.window.scrollY=280;h.api.navigate('history');h.window.scrollY=75;h.api.navigate('available');assert.equal(h.states.at(-1).scrollY,280);const saved=JSON.parse(h.storage.get('fetchit:rider-view:rider-a'));assert.equal(saved.scrolls.history,75);assert.deepEqual(Object.keys(saved).sort(),['scrolls','tab']);});
+test('tab changes restore their own scroll and store only view preferences',()=>{const h=harness();h.window.scrollY=280;h.api.navigate('history');h.window.scrollY=75;h.api.navigate('dashboard');assert.equal(h.states.at(-1).scrollY,280);const saved=JSON.parse(h.storage.get('fetchit:rider-view:rider-a'));assert.equal(saved.scrolls.history,75);assert.deepEqual(Object.keys(saved).sort(),['scrolls','tab']);});
 test('invalid URL preferences fall back safely and a saved tab can be reopened',()=>{const h=harness('https://rider.test/?tab=unknown',{tab:'history',scrolls:{history:140}});assert.equal(h.states.at(-1).tab,'history');assert.equal(h.states.at(-1).scrollY,140);});
 
-test('an active job becomes the default only once when no view was explicitly requested',()=>{
- const h=harness();h.api.preferActive(true);assert.equal(h.states.at(-1).tab,'active');
- h.api.navigate('available');h.api.preferActive(true);assert.equal(h.states.at(-1).tab,'available');
-});
-test('active-job preference preserves explicit tabs, direct job links and deliberate navigation',()=>{
- for(const url of ['https://rider.test/?tab=history','https://rider.test/?tab=available','https://rider.test/?tab=active&job=job-a']){
-  const h=harness(url),before=JSON.stringify(h.states.at(-1));h.api.preferActive(true);assert.equal(JSON.stringify(h.states.at(-1)),before);
+test('Dashboard is the default and explicit URLs preserve all four destinations',()=>{
+ assert.equal(harness().states.at(-1).tab,'dashboard');
+ for(const tab of ['dashboard','available','history','earnings']) {
+  const h=harness('https://rider.test/?tab='+tab,{tab:'active'});
+  assert.equal(h.states.at(-1).tab,tab);
  }
- const h=harness();h.api.navigate('history');h.api.preferActive(true);assert.equal(h.states.at(-1).tab,'history');
+});
+test('the Xendit return opens Earnings at the top and clears the return marker',()=>{
+ const h=harness('https://rider.test/?feePayment=return&tab=active&job=previous',{tab:'history',scrolls:{earnings:270}});
+ assert.equal(h.states.at(-1).tab,'earnings');
+ assert.equal(h.states.at(-1).scrollY,0);
+ assert.equal(h.states.at(-1).jobId,null);
+ assert.equal(new URL(h.window.location.href).searchParams.has('feePayment'),false);
 });
 test('existing Home Screen shortcuts open Available even when History was last used',()=>{
  for (const source of ['pwa-shortcut-jobs','pwa-shortcut-online']) {
   const h=harness('https://rider.test/?source='+source,{tab:'history'});
-  h.api.preferActive(true);
   assert.equal(h.states.at(-1).tab,'available');
   assert.equal(new URL(h.window.location.href).searchParams.get('source'),source);
  }

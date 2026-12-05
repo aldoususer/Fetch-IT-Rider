@@ -31,23 +31,26 @@ function harness({online=true,services=['DELIVERY','RIDE'],rows=[],authorized=tr
   class Clock extends Date {constructor(...args){super(...(args.length?args:[clock]));}}
   const route=load('src/app/api/rider/available/route.ts',{
     '@/lib/job-expiry':load('src/lib/job-expiry.ts',{}),'@/lib/rider-eligibility':eligibility,'@/lib/dispatch':{expireRiderOffers:async()=>{},dispatchPaymentWhere:{OR:[{paymentMethod:'CASH'},{paymentMethod:{in:['DEMO_GCASH','DEMO_MAYA','DEMO_BANK']},paymentStatus:'PAID'}]}},
+    '@/lib/matching-policy': { dispatchSelect: {}, usableMatchingLocation: () => true, availableRequestWhere: riderId => ({ OR: [{status:'PENDING', riderId:null, NOT:{excludedRiderIds:{has:riderId}}},{status:'MATCHED',riderId}] }) },
+    '@/lib/rider-cancellation-policy': { offersPaused: () => false },
     '@/lib/db-data':views,'next/server':{NextResponse:{json:(data,init={})=>({data,status:init.status??200,headers:init.headers})}},'@/lib/db':{db},'@/lib/rider-access':{getRiderSession:async()=>authorized?{uid:'persona',role:'RIDER'}:null},'@/lib/job-privacy':privacy,
   },{Date:Clock});
   return {run:()=>route.GET({url:'https://rider.test/api/rider/available?includeMatched=true'}),queries,get writes(){return writes;}};
 }
-test('scheduled delivery and ride appear separately, while due jobs remain claimable',async()=>{
+test('future scheduled rides and deliveries stay out of the Rider feed',async()=>{
   const h=harness({rows:[booking('now'),booking('today','2026-10-29T06:21:00Z'),booking('tomorrow','2026-10-29T21:00:00Z',{type:'RIDE'}),booking('assigned','2026-10-29T21:00:00Z',{riderId:'other',status:'MATCHED'}),booking('wrong-car',null,{vehicleClass:'SEDAN'}),booking('excluded',null,{excludedRiderIds:['persona']}),booking('unpaid-online','2026-10-29T21:00:00Z',{paymentMethod:'DEMO_GCASH',paymentStatus:'PENDING'})]});
   const response=await h.run();assert.equal(response.status,200);
   assert.deepEqual(Array.from(response.data.jobs,j=>j.id),['now']);
-  assert.deepEqual(Array.from(response.data.upcomingJobs,j=>j.id),['today','tomorrow']);
+  assert.equal(response.data.upcomingJobs.length,0);
   assert.equal(response.headers['Cache-Control'],'private, no-store');
   for(const j of [...response.data.jobs,...response.data.upcomingJobs]) {assert.equal(j.customerId,undefined);assert.equal(j.customer.phone,null);assert.equal(j.customer.name,'Customer');}
 });
-test('future requests still enforce service approvals and tricycle route boundary',async()=>{
-  const h=harness({services:['DELIVERY'],rows:[booking('delivery','2026-10-29T21:00:00Z'),booking('ride','2026-10-29T21:00:00Z',{type:'RIDE'})]});
-  assert.deepEqual(Array.from((await h.run()).data.upcomingJobs,j=>j.id),['delivery']);
-  const zoned=harness({rows:[booking('outside','2026-10-29T21:00:00Z',{type:'RIDE',dropoffLng:121}),booking('inside','2026-10-29T21:00:00Z',{type:'RIDE'})]});
-  assert.deepEqual(Array.from((await zoned.run()).data.upcomingJobs,j=>j.id),['inside']);
+test('due scheduled requests still enforce service approvals and tricycle route boundaries',async()=>{
+  const due = '2026-10-29T06:10:00Z';
+  const h=harness({services:['DELIVERY'],rows:[booking('delivery',due),booking('ride',due,{type:'RIDE'})]});
+  assert.deepEqual(Array.from((await h.run()).data.jobs,j=>j.id),['delivery']);
+  const zoned=harness({rows:[booking('outside',due,{type:'RIDE',dropoffLng:121}),booking('inside',due,{type:'RIDE'})]});
+  assert.deepEqual(Array.from((await zoned.run()).data.jobs,j=>j.id),['inside']);
 });
 test('a scheduled booking moves to available exactly at pickup time without duplicate listing',async()=>{
   const h=harness({clock:new Date('2026-10-29T06:21:00Z'),rows:[booking('today','2026-10-29T06:21:00Z')]});

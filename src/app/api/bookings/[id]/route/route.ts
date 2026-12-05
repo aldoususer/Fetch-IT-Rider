@@ -65,7 +65,9 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
     // Check assignment/status again after the external call. A cancellation,
     // reassignment or stage change must not return obsolete navigation.
     const current = await db.booking.findUnique({ where: { id }, select: { status: true, riderId: true } });
-    if (!current || current.status !== booking.status || current.riderId !== booking.riderId || (preview && requestHasExpired(booking, new Date()))) throw new RiderError('Booking changed. Refresh the job before loading directions.', 409);
+    const sameDestination = current && (current.status === booking.status ||
+      booking.status === 'PICKED_UP' && current.status === 'IN_TRANSIT');
+    if (!current || !sameDestination || current.riderId !== booking.riderId || (preview && requestHasExpired(booking, new Date()))) throw new RiderError('Booking changed. Refresh the job before loading directions.', 409);
     return NextResponse.json({ route, alternative: preview ? null : alternative ?? null, destination: preview ? 'preview' : booking.status === 'ACCEPTED' ? 'pickup' : 'dropoff', approximate: true });
   } catch (error) {
     if (error instanceof RoutingError) return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });

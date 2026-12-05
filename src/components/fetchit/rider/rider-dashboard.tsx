@@ -6,7 +6,7 @@ import { GoOnlineDialog } from './go-online-dialog';
 import { OfferCountdown } from './offer-countdown';
 import { acceptRiderBooking, type AcceptancePhase } from '@/lib/rider-acceptance-client';
 import { rememberRiderLocation, type RiderFix } from '@/lib/rider-location-client';
-import { useRiderNavigation } from "@/hooks/use-rider-navigation";
+import { useRiderNavigation, type RiderTab } from "@/hooks/use-rider-navigation";
 import { useBookingRecovery } from "@/hooks/use-booking-recovery";
 import { useRiderAlerts } from "@/hooks/use-rider-alerts";
 import { RiderNotifications } from "./rider-notifications";
@@ -48,6 +48,9 @@ import {
   Users,
   Copy,
   Smartphone,
+  ArrowRight,
+  LayoutDashboard,
+  Radio,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -66,11 +69,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Tabs,
-  TabsList,
-  TabsTrigger,
-} from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
@@ -90,7 +88,7 @@ import { JobRouteMap } from "./job-route-map";
 import { ProfileMenu } from "../shared/profile-menu";
 import { JobHistoryRow, JobHistorySummary } from './job-history';
 import { JobPreview } from './job-preview';
-import { availabilityLabel, filterHistoryJobs, isHistoryJob, jobTiming, nextJobStop, pickupCodeFeedback, mergeRiderJob, type RiderJob } from '@/lib/rider-workspace';
+import { availabilityLabel, filterHistoryJobs, historyJobTime, isHistoryJob, isUpcomingJob, jobTiming, nextJobStop, pickupCodeFeedback, mergeRiderJob, type RiderJob } from '@/lib/rider-workspace';
 import { ArrowLeft } from 'lucide-react';
 import { EMPTY_HISTORY_FILTERS, HistoryFilters, type RiderHistoryFilters } from './history-filters';
 import { CancellationNotice } from './cancellation-notice';
@@ -98,7 +96,9 @@ import type { CancellationSummary } from '@/lib/rider-cancellation-policy';
 import { riderNextAction } from '@/lib/rider-next-action';
 import { CustomerConfirmationChecklist } from './customer-confirmation-checklist';
 import { RiderCashActivity } from './rider-cash-activity';
+import { WeeklyEarnings, type DailyEarnings } from './weekly-earnings';
 import "./rider-workspace.css";
+import "./rider-four-tabs.css";
 
 interface RiderStats {
   cancellation?: CancellationSummary;
@@ -117,11 +117,26 @@ interface RiderStats {
   demoAwaitingPayout: number;
   vehicleClass: string | null;
   vehiclePlate: string | null;
+  dashboard?: {
+    completed: number;
+    cashEarned: number;
+    weeklyEarnings?: DailyEarnings[];
+    recent: Pick<Job, 'id' | 'refCode' | 'type' | 'status' | 'dropoffLabel'> | null;
+  };
 }
 
 type Job = RiderJob;
 
 type JobTab = "available" | "active" | "history";
+const dock = [
+  { tab: 'dashboard', label: 'Dashboard', Icon: LayoutDashboard },
+  { tab: 'available', label: 'Job requests', Icon: Radio },
+  { tab: 'history', label: 'History', Icon: Clock },
+  { tab: 'earnings', label: 'Earnings', Icon: Wallet },
+] as const;
+const pesos = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' });
+const dayLabel = new Intl.DateTimeFormat('en-PH', { dateStyle: 'full', timeZone: 'Asia/Manila' });
+const historyDayLabel = new Intl.DateTimeFormat('en-PH', { dateStyle: 'medium', timeZone: 'Asia/Manila' });
 
 function riderShare(job: Job) {
   return riderEarningsForBooking(job);
@@ -143,12 +158,10 @@ export function RiderDashboard() {
   const [historyQuery, setHistoryQuery] = useState('');
   const [historyFilter, setHistoryFilter] = useState('ALL');
   const [historyDate, setHistoryDate] = useState('');
-  const [historyDateBasis, setHistoryDateBasis] = useState<'created' | 'finished'>('created');
   const detailDirty = useRef(false);
   const navigationRequest = useRef(0);
   const knownJobs = useRef(new Map<string, Job>());
   const restoreScroll = useRef<number | null>(null);
-  const earningsRequested = useRef(false);
   const lastJobTrigger = useRef<HTMLElement | null>(null);
   const workspaceHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -159,10 +172,8 @@ export function RiderDashboard() {
   const [statusPending, setStatusPending] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [stats, setStats] = useState<RiderStats | null>(null);
-  const [activityOpen, setActivityOpen] = useState(false);
-  const [tab, setTab] = useState<JobTab>("available");
+  const [tab, setTab] = useState<RiderTab>("dashboard");
   const [jobLists, setJobLists] = useState<Partial<Record<string, Job[]>>>({});
-  const [upcomingJobs, setUpcomingJobs] = useState<Job[]>([]);
   const [jobsCheckedAt, setJobsCheckedAt] = useState<string | null>(null);
   const [activeJob, setActiveJob] = useState<Job | null>(null);
   const [jobErrors, setJobErrors] = useState<Partial<Record<string, string>>>({});
@@ -172,11 +183,14 @@ export function RiderDashboard() {
   const jobsRequest = useRef(0);
   const statsRequest = useRef(0);
   const statsActiveCount = useRef<number | null>(null);
-  const requestedHistoryDate = tab === 'history' ? historyDate : '';
-  const listKey = tab === 'history' ? `history:${historyDateBasis}:${requestedHistoryDate}` : tab;
+  const jobTab: JobTab | null = tab === 'dashboard' ? 'active' : tab === 'earnings' ? null : tab;
+  const dashboardSelected = tab === 'dashboard';
+  const requestedHistoryDate = jobTab === 'history' ? historyDate : '';
+  const requestedHistoryStatus = jobTab === 'history' ? historyFilter : 'ALL';
+  const listKey = jobTab === 'history' ? `history:${requestedHistoryStatus}:${requestedHistoryDate}` : jobTab ?? '';
   const jobs = jobLists[listKey] ?? [];
   function applyHistoryFilters(filters: RiderHistoryFilters) {
-    setHistoryFilter(filters.status); setHistoryDate(filters.date); setHistoryDateBasis(filters.basis);
+    setHistoryFilter(filters.status); setHistoryDate(filters.date);
   }
   function clearHistoryFilters() { applyHistoryFilters(EMPTY_HISTORY_FILTERS); setHistoryQuery(''); }
   // Only a tab's first load uses skeletons. Refreshes preserve its existing
@@ -186,28 +200,31 @@ export function RiderDashboard() {
   const loadStats = useCallback(async (signal?: AbortSignal) => {
     const request = ++statsRequest.current;
     try {
-      const res = await fetch("/api/rider/stats", { cache: "no-store", signal });
+      const res = await fetch(dashboardSelected ? "/api/rider/stats?dashboard=1" : "/api/rider/stats", { cache: "no-store", signal });
       const data = await res.json();
       if (!res.ok || typeof data.isOnline !== 'boolean') throw new Error("Stats unavailable");
       if (!signal?.aborted && request === statsRequest.current) { statsActiveCount.current = data.activeJobs; setStats(data); setStatsError(''); }
     } catch { if (!signal?.aborted && request === statsRequest.current) setStatsError('Couldn’t check availability. Retry before changing your status.'); }
-  }, []);
+  }, [dashboardSelected]);
 
   const loadJobs = useCallback(async (signal?: AbortSignal) => {
+    if (!jobTab) return;
     const request = ++jobsRequest.current;
     try {
-      const path = tab === "available" ? "/api/rider/available?includeMatched=true" : `/api/bookings?filter=${tab}${requestedHistoryDate ? `&date=${encodeURIComponent(requestedHistoryDate)}&dateBasis=${historyDateBasis}` : ""}`;
+      const query = new URLSearchParams({ filter: jobTab });
+      if (requestedHistoryDate) { query.set('date', requestedHistoryDate); query.set('dateBasis', 'finished'); }
+      if (requestedHistoryStatus !== 'ALL') query.set('historyStatus', requestedHistoryStatus);
+      const path = jobTab === "available" ? "/api/rider/available?includeMatched=true" : "/api/bookings?" + query;
       const res = await fetch(path, { cache: "no-store", signal });
       const data = await res.json().catch(()=>null);
       if (!res.ok) throw new Error(res.status===401?'Your session expired. Sign in again to refresh jobs.':res.status===403?data?.error||'Your rider account cannot access these jobs. Contact support.':'Jobs are temporarily unavailable. Please try again.');
       if (signal?.aborted || request !== jobsRequest.current) return;
-      const latest = tab === "available" ? data?.jobs : data?.bookings;
+      const latest = jobTab === "available" ? data?.jobs : data?.bookings;
       if (!Array.isArray(latest)) throw new Error("Jobs are temporarily unavailable. Please try again.");
       setJobLists(previous => ({ ...previous, [listKey]: latest as Job[] }));
-      if (tab === "available") setUpcomingJobs(Array.isArray(data.upcomingJobs) ? data.upcomingJobs : []);
       setJobsCheckedAt(new Date().toISOString());
       setJobErrors(previous => ({ ...previous, [listKey]: undefined }));
-      if (tab === "active") {
+      if (jobTab === "active") {
         if (user?.id && latest.length < 100) void retainActiveProofDrafts(user.id, latest).catch(() => {});
         // The active feed is fresher than a slower stats request. Update the
         // count with the cards and discard any older stats response in flight.
@@ -217,7 +234,7 @@ export function RiderDashboard() {
           setStats(previous => previous ? { ...previous, activeJobs: count } : previous);
         }
       }
-      if (tab === "active") setActiveJob(previous => {
+      if (jobTab === "active") setActiveJob(previous => {
         if (!previous || isHistoryJob(previous)) return previous;
         const incoming = latest.find(job => job.id === previous.id);
         return incoming ? mergeRiderJob(previous, incoming) : null;
@@ -226,9 +243,9 @@ export function RiderDashboard() {
       if (!signal?.aborted && request === jobsRequest.current) setJobErrors(previous => ({ ...previous, [listKey]: error instanceof TypeError ? 'Couldn’t connect. Reconnect and refresh your jobs.' : error instanceof Error ? error.message : 'Couldn’t update jobs. Please try again.' }));
       throw error;
     }
-  }, [tab, user?.id, requestedHistoryDate, historyDateBasis, listKey]);
+  }, [jobTab, user?.id, requestedHistoryDate, requestedHistoryStatus, listKey]);
 
-  useVisiblePoll(user ? `${user.id}:stats` : "", loadStats, 10000);
+  useVisiblePoll(user ? `${user.id}:stats:${dashboardSelected}` : "", loadStats, 10000);
 
   useEffect(() => {
     if (tab !== "history") return;
@@ -238,7 +255,7 @@ export function RiderDashboard() {
   }, [loadJobs, tab]);
 
   // Pause hidden/offline pages, prevent overlaps, and back off after failures.
-  const boardConnection = useVisiblePoll(tab !== "history" && user ? `${user.id}:${tab}` : "", async signal => {
+  const boardConnection = useVisiblePoll(jobTab && jobTab !== "history" && user ? `${user.id}:${jobTab}` : "", async signal => {
     await loadJobs(signal);
   }, 3000);
 
@@ -267,7 +284,7 @@ export function RiderDashboard() {
       statsRequest.current++; if (data.isOnline && location && user) rememberRiderLocation(user.id, location);
       setStats(previous => previous ? { ...previous, isOnline: data.isOnline, matchingReady: data.isOnline } : previous);
       void refreshUser().catch(() => {});
-      toast({ title: data.isOnline ? "You're online" : "You're offline", description: data.isOnline ? "Nearby offers and open requests appear in Available." : "Go online again when you're ready for jobs." });
+      toast({ title: data.isOnline ? "You're online" : "You're offline", description: data.isOnline ? "Nearby offers appear in Job requests." : "Go online again when you're ready for jobs." });
       if (data.isOnline) void loadJobs().catch(() => {});
     } catch (error) {
       const message = error instanceof Error && error.name !== 'TimeoutError' ? error.message : 'Couldn’t confirm your availability. Refresh to check your status before retrying.';
@@ -300,7 +317,7 @@ export function RiderDashboard() {
 
   // Clicking the logo always brings you back to the main dashboard view.
   function goHome() {
-    navigation.navigate("available");
+    navigation.navigate("dashboard");
   }
 
   async function openNotification(item: Pick<RiderAlert, 'bookingId'>, restoring = false) {
@@ -311,7 +328,7 @@ export function RiderDashboard() {
     if (response.ok) booking = (await response.json()).booking;
     else if (response.status === 403) {
       const feed = await fetch('/api/rider/available?includeMatched=true', { cache: 'no-store' });
-      if (feed.ok) { const data = await feed.json(); booking = [...(data.jobs ?? []), ...(data.upcomingJobs ?? [])].find(job => job.id === item.bookingId); }
+      if (feed.ok) { const data = await feed.json(); booking = (data.jobs ?? []).find(job => job.id === item.bookingId); }
     }
     if (!booking) throw new Error('This request is no longer available. Refresh jobs for current requests.');
     if (request !== navigationRequest.current) return;
@@ -331,8 +348,11 @@ export function RiderDashboard() {
   }, [user?.id, toast]);
   const reconnecting = boardConnection.status === 'reconnecting' || alerts.connection.status === 'reconnecting';
   const boardIssue = !connected ? 'No internet connection. Job statuses may be out of date. Reconnect before updating a booking.' : jobErrors[listKey] || statsError || (reconnecting ? 'Reconnecting to Fetch-It… Existing job details remain visible while we check for updates.' : '');
-  const visibleHistory = filterHistoryJobs(jobs, historyQuery, historyFilter);
-  const serviceText = profile?.services.map(service => service === 'RIDE' ? 'Passenger rides' : 'Delivery').join(' + ');
+  const matchedOffers = tab === 'available' ? jobs.filter(job => job.status === 'MATCHED') : [];
+  const openRequests = tab === 'available' ? jobs.filter(job => job.status === 'PENDING' && !isUpcomingJob(job)) : [];
+  const visibleHistory = tab === 'history' ? filterHistoryJobs(jobs, historyQuery, historyFilter) : [];
+  const historyGroups = groupHistory(visibleHistory);
+  const recent = stats?.dashboard?.recent;
   const vehicleText = stats?.vehicleClass ? VEHICLES[stats.vehicleClass as keyof typeof VEHICLES]?.label ?? stats.vehicleClass : 'Your rider workspace';
   function canLeaveJob() {
     if (detailDirty.current && !window.confirm('Leave this job? Your pickup code or proof details that have not finished saving will be lost. Your booking is kept.')) return false;
@@ -349,30 +369,21 @@ export function RiderDashboard() {
   }, canLeaveJob);
   useEffect(() => {
     if (activeJob) return;
-    if (earningsRequested.current) {
-      restoreScroll.current = null;
-      const frame = requestAnimationFrame(() => {
-        const activity = document.getElementById('rider-activity') as HTMLDetailsElement | null;
-        if (activity) { activity.open = true; activity.scrollIntoView({block:'start',behavior:'smooth'}); activity.focus({preventScroll:true}); }
-        earningsRequested.current = false;
-      });
-      return () => cancelAnimationFrame(frame);
-    }
-    if (jobLists[listKey] === undefined || restoreScroll.current === null) return;
+    if (((tab === 'history' || tab === 'active' || tab === 'available') && loading) || restoreScroll.current === null) return;
     const top = restoreScroll.current; restoreScroll.current = null;
     const frame = requestAnimationFrame(() => window.scrollTo({ top, behavior: 'instant' }));
     return () => cancelAnimationFrame(frame);
-  }, [activeJob, jobLists, listKey]);
+  }, [activeJob, loading, tab]);
   function openJob(job: Job) {
     lastJobTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     knownJobs.current.set(job.id, job);
     navigation.navigate(isHistoryJob(job) ? 'history' : ['PENDING', 'MATCHED'].includes(job.status) ? 'available' : 'active', job.id);
   }
-  useEffect(() => { if (stats && !statsError) navigation.preferActive(stats.activeJobs > 0); }, [stats, statsError, navigation.preferActive]);
   function closeJob() { navigation.close(); }
   const deviceNotificationsReady = alerts.browserEnabled && typeof Notification !== 'undefined' && Notification.permission === 'granted';
   const matchingReady = stats?.matchingReady === true && deviceNotificationsReady && connected && !statsError;
   const cancellationPaused = !!stats?.cancellation?.pausedUntil;
+  const reviewingRequest = activeJob?.status === 'PENDING' || activeJob?.status === 'MATCHED';
   const paused = cancellationPaused || !!stats?.isOnline && !matchingReady && !stats.activeJobs && !stats.offeredJobs;
   const pauseReason = cancellationPaused ? stats!.cancellation!.message : !connected ? 'Reconnect to receive new offers.' : statsError || (!alerts.settingsLoading && !deviceNotificationsReady ? 'Enable notifications on this device to receive new offers.' : stats?.matchingPauseReason) || 'Refresh your location to receive new offers.';
   useEffect(() => {
@@ -398,43 +409,155 @@ export function RiderDashboard() {
         <ProfileMenu name={user?.name} email={user?.email} roleLabel="Rider" onViewProfile={()=>setProfileOpen(true)} onLogout={()=>void logout()}/>
       </div>
     </div></header>
-    <main className="rd-main">
-      <section className="rd-board-heading"><div><h1 ref={workspaceHeading} tabIndex={-1}>Your jobs</h1><p>{vehicleText}{serviceText ? ' · '+serviceText : ''}</p></div><Button variant="outline" size="sm" disabled={refreshing || !connected} onClick={()=>void refreshBoard()} aria-label="Refresh jobs"><RefreshCw size={18} className={refreshing?'animate-spin':''}/><span>Refresh</span></Button></section>
-      {boardIssue && <div className="rd-notice" role="status"><p>{boardIssue}</p><Button variant="outline" disabled={!connected || refreshing} onClick={()=>void refreshBoard()}>Retry connection</Button></div>}
-      {tab === 'available' && paused && !cancellationPaused && (loading || jobs.length > 0) && <div className="rd-notice" role="status"><p>{pauseReason}</p><Button variant="outline" onClick={()=>setOnlineSetupOpen(true)}>Resume receiving jobs</Button></div>}
-      {tab === 'available' && !cancellationPaused && stats?.cancellation && <CancellationNotice compact summary={stats.cancellation}/>}
-      {user && <div hidden={tab === 'history'}><BrowserLocation key={user.id} userId={user.id} needed={!!stats?.isOnline || !!stats?.trackingRequired} availabilityKnown={!!stats}/></div>}
-      {!!stats?.activeJobs && tab==='available' && <button className="rd-resume" onClick={()=>navigation.navigate('active')}><Navigation size={20} aria-hidden="true"/><span><strong>Continue your active job{stats.activeJobs>1?'s':''}</strong><small>{stats.activeJobs} booking{stats.activeJobs===1?'':'s'} in progress</small></span><ArrowLeft className="rotate-180" size={18} aria-hidden="true"/></button>}
-      <Tabs value={tab} onValueChange={v=>navigation.navigate(v as JobTab)}><TabsList className="rd-tabs">
-        <TabsTrigger value="available"><Package size={20}/><span className="rd-tab-label">Available <span className="rd-tab-count">{jobLists.available?.length??stats?.availableJobs??'—'}</span></span></TabsTrigger>
-        <TabsTrigger value="active"><CircleDot size={20}/><span className="rd-tab-label">Active <span className="rd-tab-count">{stats?.activeJobs??'—'}</span></span></TabsTrigger>
-        <TabsTrigger value="history"><Clock size={20}/><span className="rd-tab-label">History</span></TabsTrigger>
-      </TabsList></Tabs>
-      {jobsCheckedAt && (!connected || reconnecting || jobErrors[listKey]) && <p className="rd-sync">Last checked {new Date(jobsCheckedAt).toLocaleTimeString('en-PH',{timeZone:'Asia/Manila',hour:'numeric',minute:'2-digit'})} · PH time</p>}
-      {tab==='history' && <HistoryFilters query={historyQuery} filters={{status:historyFilter,date:historyDate,basis:historyDateBasis}} onQuery={setHistoryQuery} onApply={applyHistoryFilters}/>}
-      {tab==='available' && cancellationPaused ? <CancellationNotice summary={stats!.cancellation!}/> : loading ? <div className="rd-jobs-grid" aria-label="Loading jobs">{[0,1].map(i=><Card key={i}><CardHeader><Skeleton className="h-6 w-40"/></CardHeader><CardContent><Skeleton className="h-20 w-full"/></CardContent></Card>)}</div>
-        : jobLists[listKey]===undefined ? null
-        : tab==='available' && !!stats?.activeJobs && jobs.length===0 ? null : jobs.length===0 && !(tab==='history' && (historyDate || historyQuery || historyFilter!=='ALL')) ? <EmptyJobs connected={connected} onFindJobs={()=>navigation.navigate("available")} onActiveJobs={()=>navigation.navigate("active")} tab={tab} isOnline={stats?stats.isOnline:null} paused={paused} activeJobs={stats?.activeJobs ?? 0} pauseReason={pauseReason} onGoOnline={()=>void toggleOnline(true)} onResume={()=>setOnlineSetupOpen(true)}/>
-        : tab==='history' ? <section className="rd-history-list" aria-label="Booking history">{visibleHistory.map(job=><JobHistoryRow key={job.id} job={job} onOpen={()=>openJob(job)}/>)}{!visibleHistory.length && <div className="rd-notice"><p>No bookings match this date or search. Try another date, address or status, or clear your filters.</p><Button variant="outline" className="min-h-12" onClick={clearHistoryFilters}>Clear filters</Button></div>}{jobs.length===100 && <p className="rd-help">{historyDate ? 'Showing up to 100 bookings matching this date.' : 'Searching your 100 most recent bookings.'}</p>}</section>
-        : tab==='available' ? <>{jobs.some(job=>job.status==='MATCHED') && <section className="rd-offers" aria-labelledby="rider-offers-heading"><h2 id="rider-offers-heading">Offered to you</h2><div className="rd-jobs-grid">{jobs.filter(job=>job.status==='MATCHED').map(job=><JobCard key={job.id} job={job} isAvailable onOpen={()=>openJob(job)}/>)}</div></section>}{jobs.some(job=>job.status==='PENDING') && <section className="rd-open-requests" aria-labelledby="open-requests-heading"><h2 id="open-requests-heading">Open requests</h2><div className="rd-jobs-grid">{jobs.filter(job=>job.status==='PENDING').map(job=><JobCard key={job.id} job={job} isAvailable onOpen={()=>openJob(job)}/>)}</div></section>}</> : <div className="rd-jobs-grid">{jobs.map(job=><JobCard key={job.id} job={job} isAvailable={false} onOpen={()=>openJob(job)}/>)}</div>}
-      {tab==='available' && !cancellationPaused && upcomingJobs.length>0 && <section className="rd-upcoming" aria-labelledby="upcoming-jobs-heading"><h2 id="upcoming-jobs-heading">Scheduled jobs</h2><div className="rd-jobs-grid">{upcomingJobs.map(job=><JobCard key={job.id} job={job} isAvailable upcoming onOpen={()=>openJob(job)}/>)}</div></section>}
-      <details id="rider-activity" tabIndex={-1} className="rd-day-summary" onToggle={event => setActivityOpen(event.currentTarget.open)}>
-        <summary><Activity size={18} aria-hidden="true"/>Your activity<ChevronDown size={18} aria-hidden="true"/></summary>
-        {activityOpen && user && <RiderCashActivity key={user.id} riderId={user.id}/>}
-        <div className="rd-stats">
-        <StatCard icon={<Activity size={20}/>} label="Active jobs" value={stats?.activeJobs??0} loading={!stats}/>
-        <StatCard icon={<CheckCircle2 size={20}/>} label="Completed" value={stats?.completedJobs??0} loading={!stats}/>
-        <StatCard onClick={() => setProfileOpen(true)} icon={<Star size={20}/>} label="Customer rating" value={profile?.ratingCount?(profile.rating??0).toFixed(1):'No ratings yet'} loading={!stats}/>
-      </div>{!!stats && (stats.demoEarnings>0||stats.demoAwaitingPayout>0||stats.demoPaidOut>0) && <div className="rd-notice"><p>Online test transactions · no money transferred</p><p>Earned ₱{stats.demoEarnings.toFixed(2)} · Awaiting review ₱{stats.demoAwaitingPayout.toFixed(2)} · Payouts ₱{stats.demoPaidOut.toFixed(2)}</p></div>}</details>
+    <main className="rd-main rd-four-main">
+      <header className="rd-board-heading">
+        <div>
+          <h1 ref={workspaceHeading} tabIndex={-1}>{tab === 'active' ? 'Active jobs' : dock.find(item => item.tab === tab)?.label}</h1>
+          <p>{tab === 'dashboard' ? [user?.name, stats?.vehicleClass && vehicleText].filter(Boolean).join(' · ')
+            : tab === 'history' ? 'Completed and cancelled jobs'
+            : tab === 'earnings' ? 'Confirmed cash jobs · All time'
+            : tab === 'available' ? 'Eligible rides and deliveries' : vehicleText}</p>
+        </div>
+        {tab === 'dashboard' ? <time className="rd-dashboard-date">{dayLabel.format(new Date())}</time>
+          : tab !== 'earnings' && <Button variant="outline" size="sm" disabled={refreshing || !connected} onClick={() => void refreshBoard()} aria-label="Refresh jobs"><RefreshCw size={18} className={refreshing ? 'animate-spin' : ''}/><span>Refresh</span></Button>}
+      </header>
+      {boardIssue && tab !== 'earnings' && <div className="rd-notice" role="status"><p>{boardIssue}</p><Button variant="outline" disabled={!connected || refreshing} onClick={() => void refreshBoard()}>Retry connection</Button></div>}
+      {user && <div hidden={tab !== 'available' && tab !== 'active'}><BrowserLocation key={user.id} userId={user.id} needed={!!stats?.isOnline || !!stats?.trackingRequired} availabilityKnown={!!stats}/></div>}
+      <div key={tab} className="rd-page-panel">
+        {tab === 'dashboard' && <>
+          <section className="rd-drive-card" aria-label="Next action">
+            <div>
+              <span className="rd-drive-status">{availabilityLabel(stats?.isOnline ?? null, statusPending, matchingReady, stats?.activeJobs, stats?.offeredJobs)}</span>
+              <h2>{jobs.length ? 'Continue your current job' : stats?.activeJobs ? 'Continue your active jobs' : stats?.offeredJobs ? 'You have a matched offer' : paused ? 'New offers are paused' : stats?.isOnline ? 'Ready for your next job' : 'Ready to go online?'}</h2>
+              <p>{jobs[0] ? nextJobStop(jobs[0]).label + ' · ' + compactAddress(nextJobStop(jobs[0]).address) : paused ? pauseReason : stats?.isOnline ? 'New offers appear in Job requests.' : 'Go online to receive nearby rides and deliveries.'}</p>
+              {jobs[0] || stats?.activeJobs ? <Button onClick={() => jobs.length === 1 ? openJob(jobs[0]) : navigation.navigate('active')}>Resume job <ArrowRight size={17}/></Button>
+                : paused && !cancellationPaused ? <Button onClick={() => setOnlineSetupOpen(true)}>Resume receiving jobs</Button>
+                : stats?.isOnline || cancellationPaused ? <Button onClick={() => navigation.navigate('available')}>{stats?.offeredJobs ? 'See matched offer' : 'View job requests'} <ArrowRight size={17}/></Button>
+                : <Button disabled={!stats || !!statsError || !connected} onClick={() => void toggleOnline(true)}>Go online <ArrowRight size={17}/></Button>}
+            </div>
+            <Navigation className="rd-drive-icon" size={28} aria-hidden="true"/>
+          </section>
+          {!!stats?.dashboard?.weeklyEarnings?.length && !stats.activeJobs && !jobs.length && <WeeklyEarnings days={stats.dashboard.weeklyEarnings}/>}
+          <div className="rd-panel-columns">
+            <section aria-labelledby="rider-today-heading">
+              <div className="rd-section-title"><h2 id="rider-today-heading">Today</h2><span>PH time</span></div>
+              <dl className="rd-today-panel">
+                <div><dt>Completed jobs</dt><dd>{stats?.dashboard?.completed ?? '—'}</dd></div>
+                <div><dt>Cash earnings</dt><dd>{stats?.dashboard ? pesos.format(stats.dashboard.cashEarned) : '—'}</dd></div>
+              </dl>
+            </section>
+            <section aria-labelledby="rider-recent-heading">
+              <div className="rd-section-title"><h2 id="rider-recent-heading">Recent job</h2><Button variant="ghost" onClick={() => navigation.navigate('history')}>View history <ArrowRight size={16}/></Button></div>
+              {recent ? <button type="button" className="rd-recent-job" onClick={() => {
+                void openNotification({ bookingId: recent.id }).catch(() => toast({ title: 'Couldn’t open this booking', description: 'Open History to try again.' }));
+              }}>
+                <span><strong>{compactAddress(recent.dropoffLabel)}</strong><small>{recent.type === 'RIDE' ? 'Ride' : 'Delivery'} · {recent.refCode}</small></span>
+                <StatusBadge status={recent.status} type={recent.type === 'RIDE' ? 'RIDE' : 'DELIVERY'}/>
+              </button>
+                : <p className="rd-preview-empty">{stats?.dashboard ? 'Completed and cancelled jobs appear here.' : 'Checking recent jobs…'}</p>}
+            </section>
+          </div>
+          <StatCard icon={<Star size={20}/>} label="Customer rating" value={profile?.ratingCount ? (profile.rating ?? 0).toFixed(1) : 'No ratings yet'} loading={!profile} onClick={() => setProfileOpen(true)}/>
+        </>}
+        {tab === 'available' && <>
+          {cancellationPaused ? <CancellationNotice summary={stats!.cancellation!}/>
+            : <>
+              {stats?.cancellation && <CancellationNotice compact summary={stats.cancellation}/>}
+              {paused && (loading || jobs.length > 0) && <div className="rd-notice" role="status"><p>{pauseReason}</p><Button variant="outline" onClick={() => setOnlineSetupOpen(true)}>Resume receiving jobs</Button></div>}
+              {!!stats?.activeJobs && <button className="rd-resume" onClick={() => navigation.navigate('active')}><Navigation size={20} aria-hidden="true"/><span><strong>Continue active jobs</strong><small>{stats.activeJobs} in progress</small></span><ArrowRight size={18} aria-hidden="true"/></button>}
+              {loading ? <Skeleton className="h-32 rounded-2xl"/> : matchedOffers.length > 0 ? (
+                <section className="rd-offers" aria-labelledby="rider-offers-heading">
+                  <div className="rd-section-title"><h2 id="rider-offers-heading">Matched offers</h2>{matchedOffers.length > 0 && <span className="rd-offer-count">{matchedOffers.length}</span>}</div>
+                  <div className="rd-jobs-grid">{matchedOffers.map(job => <JobCard key={job.id} job={job} isAvailable onOpen={() => openJob(job)}/>)}</div>
+                </section>
+              ) : openRequests.length > 0 && !paused && !stats?.offeredJobs && !stats?.activeJobs ? (
+                <section aria-labelledby="rider-open-requests">
+                  <div className="rd-section-title"><h2 id="rider-open-requests">Open requests</h2></div>
+                  <div className="rd-jobs-grid">{openRequests.map(job => <JobCard key={job.id} job={job} isAvailable onOpen={() => openJob(job)}/>)}</div>
+                </section>
+              ) : !jobErrors[listKey] && !stats?.activeJobs && <EmptyJobs tab="available" connected={connected} isOnline={stats?.isOnline ?? null} paused={paused} pauseReason={pauseReason} onFindJobs={() => navigation.navigate('available')} onActiveJobs={() => navigation.navigate('active')} onGoOnline={() => void toggleOnline(true)} onResume={() => setOnlineSetupOpen(true)}/>}
+            </>}
+        </>}
+        {tab === 'history' && <>
+          <HistoryFilters query={historyQuery} filters={{status:historyFilter,date:historyDate}} onQuery={setHistoryQuery} onApply={applyHistoryFilters}/>
+          {loading ? <Skeleton className="h-32 rounded-2xl"/> : jobLists[listKey] && <>
+            {visibleHistory.length > 0 ? <div className="rd-history-groups" aria-label="Booking history">{Array.from(historyGroups, ([date, entries]) =>
+              <section key={date} aria-label={date}><h2>{date}</h2><div className="rd-history-list">{entries.map(job => <JobHistoryRow key={job.id} job={job} onOpen={() => openJob(job)}/>)}</div></section>
+            )}</div> : historyDate || historyQuery || historyFilter !== 'ALL'
+              ? <div className="rd-notice"><p>No bookings match your search or filters.</p><Button variant="outline" className="min-h-12" onClick={clearHistoryFilters}>Clear filters</Button></div>
+              : <EmptyJobs tab="history" connected={connected} isOnline={stats?.isOnline ?? null} onFindJobs={() => navigation.navigate('available')} onActiveJobs={() => navigation.navigate('active')} onGoOnline={() => void toggleOnline(true)} onResume={() => setOnlineSetupOpen(true)}/>}
+            {jobs.length === 100 && <p className="rd-help">{historyDate ? 'Showing up to 100 bookings matching this date.' : 'Searching your 100 most recent bookings.'}</p>}
+          </>}
+        </>}
+        {tab === 'active' && (loading ? <Skeleton className="h-32 rounded-2xl"/> : jobs.length
+          ? <div className="rd-jobs-grid">{jobs.map(job => <JobCard key={job.id} job={job} isAvailable={false} onOpen={() => openJob(job)}/>)}</div>
+          : !jobErrors[listKey] && <EmptyJobs tab="active" connected={connected} isOnline={stats?.isOnline ?? null} onFindJobs={() => navigation.navigate('available')} onActiveJobs={() => navigation.navigate('active')} onGoOnline={() => void toggleOnline(true)} onResume={() => setOnlineSetupOpen(true)}/>)}
+        {tab === 'earnings' && user && <div className="rd-earnings-view">
+          <RiderCashActivity key={user.id} riderId={user.id}/>
+          {!!stats && (stats.demoEarnings > 0 || stats.demoAwaitingPayout > 0 || stats.demoPaidOut > 0) && <details className="rd-online-earnings"><summary>Online test transactions</summary><p>Earned {pesos.format(stats.demoEarnings)} · Awaiting review {pesos.format(stats.demoAwaitingPayout)} · Payouts {pesos.format(stats.demoPaidOut)}</p></details>}
+        </div>}
+        {tab !== 'earnings' && jobsCheckedAt && (!connected || reconnecting || jobErrors[listKey]) && <p className="rd-sync">Last checked {new Date(jobsCheckedAt).toLocaleTimeString('en-PH',{timeZone:'Asia/Manila',hour:'numeric',minute:'2-digit'})} · PH time</p>}
+      </div>
     </main>
+    <nav className="rd-dock" aria-label="Rider navigation">
+      <div className="rd-dock-inner" data-index={tab === 'active' ? 0 : dock.findIndex(item => item.tab === tab)}>
+        {dock.map(({ tab: destination, label, Icon }) => <button key={destination} type="button" aria-current={tab === destination || (tab === 'active' && destination === 'dashboard') ? 'page' : undefined} onClick={() => navigation.navigate(destination)}>
+          <span className="rd-dock-icon"><Icon size={21} aria-hidden="true"/>{destination === 'available' && !!stats?.offeredJobs && <><i aria-hidden="true"/><span className="sr-only">New offer</span></>}</span>
+          <span>{label}</span>
+        </button>)}
+      </div>
+    </nav>
     {onlineSetupOpen && <GoOnlineDialog open onOpenChange={setOnlineSetupOpen} isOnline={!!stats?.isOnline} onGoOffline={()=>toggleOnline(false, undefined, true)} notificationsReady={deviceNotificationsReady} enableNotifications={alerts.enableBrowser} onReady={async fix=>{await toggleOnline(true,fix);void loadStats();}}/>}
     <RiderAccountProfile showReviews open={profileOpen} onOpenChange={setProfileOpen}/>
-    <Dialog open={!!activeJob} onOpenChange={open=>{if(!open)closeJob();}}><DialogContent fullScreenOnMobile className="rd-job-screen" showCloseButton={false} onCloseAutoFocus={event=>{event.preventDefault();if(earningsRequested.current)return;(lastJobTrigger.current?.isConnected?lastJobTrigger.current:workspaceHeading.current)?.focus({preventScroll:true});}}>
+    <Dialog open={!!activeJob} onOpenChange={open=>{if(!open)closeJob();}}><DialogContent fullScreenOnMobile className={cn("rd-job-screen", reviewingRequest && "rd-offer-sheet")} showCloseButton={false} onCloseAutoFocus={event=>{event.preventDefault();(lastJobTrigger.current?.isConnected?lastJobTrigger.current:workspaceHeading.current)?.focus({preventScroll:true});}}>
+      {reviewingRequest && <OfferSheetHandle onDismiss={closeJob}/>}
       {activeJob && <><div className="rd-job-screen-heading"><Button variant="ghost" onClick={closeJob} aria-label="Back to jobs"><ArrowLeft size={20}/><span>Back</span></Button><DialogHeader><DialogTitle>{isHistoryJob(activeJob)?'Booking summary': ['PENDING','MATCHED'].includes(activeJob.status)?'Review request':'Current job'} <span className="rd-job-reference">· {activeJob.refCode}</span></DialogTitle><DialogDescription>{activeJob.status === 'PENDING' ? 'New request' : activeJob.type==='RIDE' && activeJob.status==='PICKED_UP' ? 'Pickup code verified' : statusLabel(activeJob.status,activeJob.type==='RIDE'?'RIDE':'DELIVERY')}</DialogDescription></DialogHeader></div>
-        {isHistoryJob(activeJob)?<JobHistorySummary key={activeJob.id} job={activeJob} offline={!connected} onBack={closeJob} onEarnings={()=>{earningsRequested.current=true;navigation.navigate(tab,null,true);}}/>:['PENDING','MATCHED'].includes(activeJob.status)?<JobPreview key={activeJob.id} job={activeJob} acceptanceBlock={!connected ? "Reconnect to accept this request." : boardConnection.status !== "connected" ? "Checking current job availability. Wait for the connection to recover." : !stats || statsError ? "Check your availability before accepting." : activeJob.status === "PENDING" && (stats.offeredJobs??0)>0 ? "Accept or decline your exclusive offer before choosing another request." : activeJob.status === "PENDING" && stats.activeJobs > 0 ? "Finish your active booking before accepting another request." : undefined} onAccept={onPhase=>accept(activeJob,onPhase)} onReleased={()=>{navigation.navigate(tab,null,true);void refreshBoard();}}/>
+        {isHistoryJob(activeJob)?<JobHistorySummary key={activeJob.id} job={activeJob} offline={!connected} onBack={closeJob} onEarnings={()=>navigation.navigate('earnings',null,true)}/>:['PENDING','MATCHED'].includes(activeJob.status)?<JobPreview key={activeJob.id} job={activeJob} acceptanceBlock={!connected ? "Reconnect to accept this request." : boardConnection.status !== "connected" ? "Checking current job availability. Wait for the connection to recover." : !stats || statsError ? "Check your availability before accepting." : activeJob.status === "PENDING" && (stats.offeredJobs??0)>0 ? "Accept or decline your exclusive offer before choosing another request." : activeJob.status === "PENDING" && stats.activeJobs > 0 ? "Finish your active booking before accepting another request." : undefined} onAccept={onPhase=>accept(activeJob,onPhase)} onReleased={()=>{navigation.navigate(tab,null,true);void refreshBoard();}}/>
           : <ActiveJobFlow key={activeJob.id} job={activeJob} connected={connected} connectionReady={connected && boardConnection.status === "connected"} onDraftChange={dirty=>{detailDirty.current=dirty;}} onUpdated={updated=>{setActiveJob(previous=>previous?mergeRiderJob(previous,{...previous,...updated}):previous);void loadJobs().catch(()=>{});void loadStats();}} onClose={closeJob}/>}</>}
     </DialogContent></Dialog>
   </div>;
+}
+
+function OfferSheetHandle({ onDismiss }: { onDismiss: () => void }) {
+  const start = useRef<{ pointer: number; y: number } | null>(null);
+  function clear(handle: HTMLElement) {
+    start.current = null;
+    const sheet = handle.closest<HTMLElement>('.rd-offer-sheet');
+    sheet?.style.removeProperty('--rd-drag-offset');
+    sheet?.removeAttribute('data-dragging');
+  }
+  return <div className="rd-offer-grab" aria-hidden="true"
+    onPointerDown={event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      start.current = { pointer: event.pointerId, y: event.clientY };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      event.currentTarget.closest('.rd-offer-sheet')?.setAttribute('data-dragging', '');
+    }}
+    onPointerMove={event => {
+      if (start.current?.pointer !== event.pointerId) return;
+      const offset = Math.max(0, event.clientY - start.current.y);
+      event.currentTarget.closest<HTMLElement>('.rd-offer-sheet')?.style.setProperty('--rd-drag-offset', offset + 'px');
+    }}
+    onPointerUp={event => {
+      if (start.current?.pointer !== event.pointerId) return;
+      const dismiss = event.clientY - start.current.y >= 96;
+      clear(event.currentTarget);
+      if (dismiss) onDismiss();
+    }}
+    onLostPointerCapture={event => clear(event.currentTarget)}/>;
+}
+
+function groupHistory(jobs: Job[]) {
+  const groups = new Map<string, Job[]>();
+  const rows = jobs.map(job => ({ job, time: new Date(historyJobTime(job).value) }));
+  rows.sort((a, b) => b.time.getTime() - a.time.getTime());
+  for (const { job, time } of rows) {
+    const date = Number.isFinite(time.getTime()) ? historyDayLabel.format(time) : 'Date unavailable';
+    const group = groups.get(date);
+    if (group) group.push(job);
+    else groups.set(date, [job]);
+  }
+  return groups;
 }
 
 function StatCard({
@@ -513,7 +636,7 @@ function EmptyJobs({
           <Package className="h-7 w-7 text-primary" />
         </div>
         <h3 className="font-semibold text-lg">
-          {tab === "available" ? isOnline===null?'Checking your workspace…':activeJobs>0?'You’re on a job':paused?'Receiving jobs is paused':isOnline?'No nearby requests right now':'Go online when you’re ready' : "No active jobs"}
+          {tab === "available" ? isOnline===null?'Checking your workspace…':activeJobs>0?'You’re on a job':paused?'Receiving jobs is paused':isOnline?'Waiting for a match':'Go online when you’re ready' : "No active jobs"}
         </h3>
         {tab === 'available' && paused && pauseReason && <p className="text-muted-foreground mt-1">{pauseReason}</p>}
         {tab === "active" && <Button className="mt-5" onClick={onFindJobs}>Find available jobs</Button>}
@@ -578,7 +701,7 @@ function TrackingTicketCard({ job }: { job: Job }) {
 }
 
 function compactAddress(value: string) { return value.split(',').map(part=>part.trim()).filter(part=>part&&!/^(Philippines|Pangasinan|\d{4})$/i.test(part)).join(', '); }
-function JobCard({ job, isAvailable, upcoming = false, onOpen }: { job: Job; isAvailable: boolean; upcoming?: boolean; onOpen: () => void }) {
+function JobCard({ job, isAvailable, onOpen }: { job: Job; isAvailable: boolean; onOpen: () => void }) {
   const timing=jobTiming(job), stop=nextJobStop(job);
   const fare = riderShare(job);
   const cash = job.paymentMethod === 'CASH';
@@ -596,7 +719,7 @@ function JobCard({ job, isAvailable, upcoming = false, onOpen }: { job: Job; isA
           <div><dt>Next stop · {stop.label}</dt><dd>{compactAddress(stop.address)}</dd></div>}
       </dl>
       {isAvailable && timing.kind !== 'now' && <p className={'rd-timing is-'+timing.kind}><Clock size={15} aria-hidden="true"/>{timing.label}</p>}
-      <Button variant={upcoming?'outline':'default'} className="w-full" onClick={onOpen}>{isAvailable?'Review request':'Continue job'}</Button>
+      <Button className="w-full" onClick={onOpen}>{isAvailable?'Review request':'Continue job'}</Button>
     </CardContent>
   </Card>;
 }
@@ -673,18 +796,25 @@ function ActiveJobFlow({
   const [actionPhase, setActionPhase] = useState("");
   const [pickupOtp, setPickupOtp] = useState("");
   const [pickupOtpError, setPickupOtpError] = useState<string | null>(null);
+  const [pickupArrived, setPickupArrived] = useState(false);
+  const [pickupCodeOpen, setPickupCodeOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [paymentOpen, setPaymentOpen] = useState(false);
   const [paymentReady, setPaymentReady] = useState(false);
   const [paymentAction, setPaymentAction] = useState<PaymentAction | null>(null);
   const [proofState, setProofState] = useState<ProofState>({ busy: false, preparing: false, hasSignature: false, hasPhoto: false });
   const flow = useRef<HTMLDivElement>(null);
-  const jobBody = useRef<HTMLDivElement>(null);
-  const stopLink = useRef<HTMLAnchorElement>(null);
-  const [showNavigationShortcut, setShowNavigationShortcut] = useState(false);
   const paymentSection=useRef<HTMLDivElement>(null), proofSection=useRef<HTMLDivElement>(null), pickupInput=useRef<HTMLInputElement>(null);
   const draftCallback=useRef(onDraftChange);
   useEffect(()=>{draftCallback.current=onDraftChange;},[onDraftChange]);
   useEffect(()=>{draftCallback.current(!!pickupOtp || !!proofState.unsafe);return()=>draftCallback.current(false);},[pickupOtp,proofState.unsafe]);
   useEffect(()=>{if(showProof)proofSection.current?.scrollIntoView({block:'start',behavior:'smooth'});},[showProof]);
+  useEffect(() => {
+    if (pickupCodeOpen) {
+      pickupInput.current?.scrollIntoView({ block: 'nearest' });
+      pickupInput.current?.focus({ preventScroll: true });
+    }
+  }, [pickupCodeOpen]);
   useEffect(() => {
     if (!ready || !ownerId) return;
     let cancelled = false;
@@ -780,12 +910,6 @@ function ActiveJobFlow({
   const directionsUrl = validRoutePoint(destination) ? `${googleMaps}&destination=${destination.lat},${destination.lng}&travelmode=driving` : null;
   const fullRouteUrl = validRoutePoint(pickup) && validRoutePoint(dropoff) ? `${googleMaps}&origin=${pickup.lat},${pickup.lng}&destination=${dropoff.lat},${dropoff.lng}&travelmode=driving` : null;
   useEffect(() => {
-    if (!stopLink.current || !jobBody.current || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(([entry]) => setShowNavigationShortcut(!entry.isIntersecting), { root: jobBody.current });
-    observer.observe(stopLink.current);
-    return () => observer.disconnect();
-  }, [directionsUrl]);
-  useEffect(() => {
     const viewport = window.visualViewport;
     const screen = flow.current?.closest<HTMLElement>('.rd-job-screen');
     if (!viewport || !screen) return;
@@ -806,29 +930,43 @@ function ActiveJobFlow({
   }, []);
   const action = riderNextAction({ ...job, pickupCode: pickupOtp, paymentReady, proofOpen: showProof });
   const awaitingPassenger = action.kind === 'confirmation';
+  const ridePickup = isRide && status === 'ACCEPTED';
+  const showArrivalActions = ridePickup && !pickupArrived && !pickupCodeOpen;
+  const showPayment = status === 'IN_TRANSIT' && !awaitingPassenger && (paymentOpen || action.kind === 'payment' && !!paymentAction);
+  const workPanelOpen = awaitingPassenger || (ridePickup && pickupCodeOpen) || showPayment || showProof || detailsOpen;
   const feedback = actionPhase || (!connected ? 'You’re offline. Job details may be outdated. Your entries are kept here.'
     : recovery.error || (!ready ? 'Checking the latest job status…'
     : action.kind === 'payment' && paymentAction ? paymentAction.busy ? 'Saving your payment update…' : paymentAction.label === 'I’m at drop-off' ? 'Confirm arrival when you reach the destination.' : 'Confirm only after collecting the cash fare.'
-    : awaitingPassenger ? '' : action.hint || (showProof ? `${proofState.hasSignature ? 'Signature ready' : 'Signature needed'} · ${proofState.hasPhoto ? 'Photo ready' : 'Photo needed'}` : '')));
-  function reviewSection(section: HTMLDivElement | null) {
-    section?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    section?.focus({ preventScroll: true });
-  }
+    : awaitingPassenger || showArrivalActions || action.kind === 'pickup' ? '' : action.hint || (showProof ? `${proofState.hasSignature ? 'Signature ready' : 'Signature needed'} · ${proofState.hasPhoto ? 'Photo ready' : 'Photo needed'}` : '')));
+  useEffect(() => {
+    if (paymentOpen && !awaitingPassenger) paymentSection.current?.focus({ preventScroll: true });
+  }, [paymentOpen, awaitingPassenger]);
 
   return (
-    <div className="rd-flow" ref={flow}><div ref={jobBody} className="rd-flow-body rd-current-job">
-      <section className="rd-current-stop" aria-label="Next stop">
-        <p>Next stop · {stop.label}</p>
-        <strong>{stop.address}</strong>
-        {directionsUrl && <a ref={stopLink} className="rd-stop-link" target="_blank" rel="noopener noreferrer" href={directionsUrl}>Navigate to {stop.label.toLowerCase()} in Google Maps <span aria-hidden="true">↗</span></a>}
+    <div className="rd-flow rd-active-flow" ref={flow}>
+      <JobRouteMap key={`map:${job.id}`} bookingId={job.id} stage={job.status} vehicleClass={job.vehicleClass} pickup={pickup} dropoff={dropoff} navigation={stop.navigation} layout="current"/>
+      <div className="rd-job-sheet">
+      <section className="rd-job-stop" aria-label="Next stop">
+        <div className="rd-job-stop-copy">
+          <p>{stop.label} {ridePickup && pickupArrived && <span>· Arrived</span>}</p>
+          <strong>{stop.address}</strong>
+          {job.customer?.name && <span className="rd-job-person">{job.customer.name}</span>}
+        </div>
+        {directionsUrl && <a className="rd-job-stop-link" target="_blank" rel="noopener noreferrer" href={directionsUrl} aria-label={`Navigate to ${stop.label.toLowerCase()} in Google Maps`} title="Open Google Maps"><Navigation size={19} aria-hidden="true"/> <span>Navigate</span></a>}
       </section>
+      <div className="rd-job-tools">
+        <Button variant="ghost" aria-expanded={detailsOpen} aria-controls={`job-details-${job.id}`} onClick={() => setDetailsOpen(!detailsOpen)}>Job details <ChevronDown size={16} aria-hidden="true"/></Button>
+        {!awaitingPassenger && job.customer?.phone && <a className="rd-job-call" href={`tel:${job.customer.phone}`}><Phone size={16} aria-hidden="true"/> {isRide ? 'Call passenger' : 'Call customer'}</a>}
+      </div>
+      <div className="rd-job-work" hidden={!workPanelOpen}>
       {awaitingPassenger && <CustomerConfirmationChecklist job={job} label={action.label} hint={action.hint}/>}
-      {isRide && status === "ACCEPTED" && <PickupProgress key={`pickup:${job.id}`} bookingId={job.id} disabled={!ready} onActionFailure={()=>void recovery.recheck()} />}
-      {/* Action buttons */}
-      {isRide && status === "ACCEPTED" && (
-        <Card className="border-primary/30 bg-primary/5 py-0">
+      {ridePickup && pickupCodeOpen && (
+        <Card className="border-primary/30 bg-primary/5 py-0 shadow-none">
           <CardContent className="space-y-3 p-4">
-            <Label htmlFor={`pickup-otp-${job.id}`} className="flex items-center gap-2"><KeyRound className="h-4 w-4" /> Passenger pickup code</Label>
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+              <Label htmlFor={`pickup-otp-${job.id}`} className="flex items-center gap-2"><KeyRound className="h-4 w-4" /> Passenger pickup code</Label>
+              <Button variant="ghost" disabled={updating} onClick={() => setPickupCodeOpen(false)}>Hide code entry</Button>
+            </div>
             <p className="text-sm text-muted-foreground">Scan the passenger’s QR or enter their 6-digit code.</p>
             <PickupQrScanner bookingId={job.id} disabled={!ready || updating} onScan={code => { setPickupOtp(code); setPickupOtpError(null); }} />
             <Input ref={pickupInput} id={`pickup-otp-${job.id}`} inputMode="numeric" autoComplete="off" maxLength={6} placeholder="6-digit code" value={pickupOtp} disabled={updating} onChange={event => { setPickupOtp(event.target.value.replace(/\D/g, "").slice(0, 6)); setPickupOtpError(null); }} aria-invalid={!!pickupOtpError} className="font-mono text-lg tracking-widest" />
@@ -837,7 +975,7 @@ function ActiveJobFlow({
         </Card>
       )}
 
-      {status === 'IN_TRANSIT' && <div ref={paymentSection} tabIndex={-1} className="rd-payment-panel" hidden={awaitingPassenger}>
+      {status === 'IN_TRANSIT' && <div ref={paymentSection} tabIndex={-1} className="rd-payment-panel" hidden={!showPayment}>
         <PaymentCard embedded key={`${job.id}:${status}`} bookingId={job.id} role="RIDER" actionsDisabled={!ready || awaitingPassenger} onActionFailure={()=>void recovery.recheck()} onPaymentReady={setPaymentReady} onPaymentAction={setPaymentAction}/>
       </div>}
       {showProof && (
@@ -855,8 +993,7 @@ function ActiveJobFlow({
           }}
         /></div>
       )}
-      <JobRouteMap key={`map:${job.id}`} bookingId={job.id} stage={job.status} vehicleClass={job.vehicleClass} pickup={pickup} dropoff={dropoff} navigation={stop.navigation}/>
-      <details className="rd-details rd-trip-details"><summary>Trip details<ChevronDown size={16} aria-hidden="true"/></summary>
+      <section id={`job-details-${job.id}`} className="rd-trip-details" aria-label="Job details" hidden={!detailsOpen}>
       <ol className="rd-job-timeline" aria-label="Trip progress">
         {STATUS_STEPS.map((step, index) => {
           const reached = index <= STATUS_STEPS.indexOf(status);
@@ -870,7 +1007,7 @@ function ActiveJobFlow({
         <div><dt>Boarding confirmation</dt><dd>{job.customerPickupConfirmedAt ? 'Confirmed' : 'Pending'}</dd></div>
         {status === 'IN_TRANSIT' && <div><dt>Drop-off confirmation</dt><dd>{job.customerDropoffConfirmedAt ? 'Confirmed' : 'Pending'}</dd></div>}
       </dl>}
-      {status !== 'IN_TRANSIT' && <details className="rd-details"><summary>Payment details<ChevronDown size={16} aria-hidden="true"/></summary><PaymentCard embedded bookingId={job.id} role="RIDER" actionsDisabled summaryOnly/></details>}
+      {status === 'IN_TRANSIT' ? !awaitingPassenger && !showPayment && <Button variant="outline" onClick={() => setPaymentOpen(true)}>View payment details</Button> : <details className="rd-details"><summary>Payment details<ChevronDown size={16} aria-hidden="true"/></summary>{detailsOpen && <PaymentCard embedded bookingId={job.id} role="RIDER" actionsDisabled summaryOnly/>}</details>}
       {fullRouteUrl && <a className="rd-stop-link" target="_blank" rel="noopener noreferrer" href={fullRouteUrl}>View full route in Google Maps <span aria-hidden="true">↗</span></a>}
       {/* Itinerary */}
       <div className="space-y-2 text-sm">
@@ -912,39 +1049,28 @@ function ActiveJobFlow({
       </div>
 
       {job.ticketId && <details className="rd-details"><summary>Optional tracking ticket<ChevronDown size={16} aria-hidden="true"/></summary><TrackingTicketCard job={job}/></details>}
+      <details className="rd-details"><summary>Job options<ChevronDown size={16} aria-hidden="true"/></summary>
+        <div className="rd-job-options">
+          {ridePickup && !pickupArrived && <Button variant="outline" disabled={!ready || updating} onClick={() => { setDetailsOpen(false); setPickupCodeOpen(true); }}>Enter pickup code</Button>}
+          {status === 'ACCEPTED' && <ReleaseBooking id={job.id} disabled={!ready} onActionFailure={()=>void recovery.recheck()} onReleased={() => { onClose(); onUpdated({}); }} />}
+          <a className="rd-stop-link" href={`mailto:fetchitsupport@gmail.com?subject=${encodeURIComponent(`Booking help · ${job.refCode}`)}`}>Get help</a>
+        </div>
       </details>
-      {["MATCHED", "ACCEPTED"].includes(status) && <ReleaseBooking id={job.id} disabled={!ready} onActionFailure={()=>void recovery.recheck()} onReleased={() => { onClose(); onUpdated({}); }} />}
-
-      {/* Customer contact */}
-      {(!awaitingPassenger || !job.customer?.phone) && <div className="flex items-center gap-3 rounded-lg border bg-muted/30 p-3">
-        <div className="grid place-items-center h-10 w-10 rounded-full bg-primary/15 text-primary">
-          <Package className="h-5 w-5" />
-        </div>
-        <div className="flex-1 min-w-0">
-          <p className="font-medium truncate">{job.customer?.name}</p>
-          <p className="text-xs text-muted-foreground">Customer</p>
-        </div>
-        {job.customer?.phone && (
-          <a className="rd-call" href={`tel:${job.customer.phone}`} aria-label="Call customer"><Phone size={18} aria-hidden="true"/>Call customer</a>
-        )}
-      </div>}
-
-
+      </section>
       </div>
             {!isDelivered ? (
         <div className="rd-flow-actions rd-next-action">
           <p className="rd-help rd-action-feedback" role="status">{feedback}</p>
           {actionPhase && <SlowRequestFeedback message="Still checking your update. Keep this job open."/>}
           {connected && connectionReady && recovery.error && !updating && <Button variant="outline" onClick={()=>void recovery.recheck()}>Retry booking check</Button>}
-          <div className="rd-action-row">
-          {action.kind === 'pickup' ? <Button disabled={!ready || updating} onClick={()=>{pickupInput.current?.scrollIntoView({block:'center'});pickupInput.current?.focus({preventScroll:true});}}>{action.label}</Button>
-            : action.kind === 'confirmation' ? null
-            : action.kind === 'payment' ? paymentAction ? <Button type="submit" form={paymentAction.formId} disabled={!ready || updating || paymentAction.disabled}>{paymentAction.label}</Button> : <Button disabled={!ready || updating} onClick={()=>reviewSection(paymentSection.current)}>{action.label}</Button>
+          {ridePickup && <div hidden={!showArrivalActions}><PickupProgress bookingId={job.id} disabled={!ready} onArrivalChange={setPickupArrived} onActionFailure={()=>void recovery.recheck()} /></div>}
+          {!showArrivalActions && !awaitingPassenger && <div className="rd-action-row">
+          {action.kind === 'pickup' ? <Button disabled={!ready || updating || pickupCodeOpen} onClick={() => setPickupCodeOpen(true)}>{pickupCodeOpen ? 'Verify pickup code' : action.label}</Button>
+            : action.kind === 'payment' ? paymentAction ? <Button type="submit" form={paymentAction.formId} disabled={!ready || updating || paymentAction.disabled}>{paymentAction.label}</Button> : <Button disabled={!ready || updating} onClick={() => setPaymentOpen(true)}>{action.label}</Button>
             : action.kind === 'proof' ? <Button disabled={!ready || updating || !paymentReady} onClick={()=>setShowProof(true)}><ShieldCheck size={18}/>{action.label}</Button>
             : action.kind === 'submit-proof' ? <Button type="submit" form={`delivery-proof-${job.id}`} disabled={!ready || !paymentReady || proofState.busy || updating || !proofState.hasSignature || !proofState.hasPhoto}>{proofState.preparing ? 'Preparing photo…' : proofState.busy ? 'Confirming delivery…' : 'Complete delivery'}</Button>
             : canAdvance && <Button size="lg" onClick={()=>advance(nextStatus!)} disabled={!ready || updating || !!customerConfirmationMessage || (nextStatus === 'DELIVERED' && !paymentReady)}>{updating ? <Loader2 size={18} className="animate-spin"/> : <CheckCircle2 size={18}/>} {nextLabel}</Button>}
-          {showNavigationShortcut && directionsUrl && <a className="rd-navigation-shortcut" target="_blank" rel="noopener noreferrer" href={directionsUrl} aria-label={`Navigate to ${stop.label.toLowerCase()} in Google Maps`} title="Open Google Maps"><Navigation size={20} aria-hidden="true"/></a>}
-          </div>
+          </div>}
         </div>
       ) : (
         <Card className="border-emerald-300 bg-emerald-50/40">
@@ -961,6 +1087,7 @@ function ActiveJobFlow({
       )}
 
       {isDelivered && <div className="rd-flow-actions"><Button onClick={onClose}>Back to jobs</Button></div>}
+      </div>
     </div>
   );
 }

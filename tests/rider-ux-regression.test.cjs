@@ -25,7 +25,8 @@ function ui(file, name, props, extra = {}, globals = {}) {
     'lucide-react': new Proxy({}, { get: (_, key) => key }),
     '@/components/ui/button': { Button: 'button' }, '@/components/ui/input': { Input: 'input' }, '@/components/ui/label': { Label: 'label' },
     '@/components/ui/card': { Card: 'card', CardContent: 'content', CardDescription: 'description', CardHeader: 'header', CardTitle: 'title' },
-    '@/components/ui/dialog': { Dialog: 'dialog', DialogContent: 'content', DialogDescription: 'description', DialogHeader: 'header', DialogTitle: 'title' },
+    '@/components/ui/dialog': { Dialog: 'dialog', DialogContent: 'content', DialogDescription: 'description', DialogFooter: 'footer', DialogHeader: 'header', DialogTitle: 'title', DialogTrigger: 'trigger' },
+    '@/hooks/use-toast': { useToast: () => ({ toast() {} }) },
     ...extra,
   }, globals);
   function render() { cursor = 0; const tree = module[name](props); effects.splice(0).forEach(effect => effect()); return tree; }
@@ -44,25 +45,31 @@ test('resume setup saves offline exactly once and keeps failures visible', async
   assert.match(text(h.render()), /Connection lost/); assert.equal(closed, 0); assert.equal(h.find('button', 'Go offline').props.disabled, false);
 });
 
-test('unaccepted offer decline is single-tap, locked while pending and recoverable', async () => {
+test('an offer is only declined after confirmation, with retry and duplicate protection', async () => {
   let requests = [], reply, declined = 0; const busy = [];
   const h = ui('src/components/fetchit/rider/decline-offer.tsx', 'DeclineOffer', { id: 'offer', onDeclined: () => declined++, onBusyChange: value => busy.push(value) }, {}, {
     fetch: (url, init) => { requests.push({ url, ...init }); return new Promise(resolve => reply = resolve); },
   });
-  const button = h.find('button', 'Decline offer'); button.props.onClick(); button.props.onClick();
+  h.find('dialog').props.onOpenChange(true);
+  assert.equal(requests.length, 0);
+  h.find('button', 'Keep offer').props.onClick();
+  assert.equal(h.find('dialog').props.open, false);
+  h.find('dialog').props.onOpenChange(true);
+  const confirm = () => nodes(h.find('footer')).find(node => node.type === 'button' && text(node) === 'Decline offer');
+  const button = confirm(); button.props.onClick(); button.props.onClick();
   assert.equal(requests.length, 1); assert.deepEqual(JSON.parse(requests[0].body), { reason: 'Rider declined the unaccepted offer.', offerOnly: true });
   assert(h.find('button', 'Declining offer…').props.disabled);
   reply(Response.json({ error: 'Offer already accepted. Refresh jobs.' }, { status: 409 })); await flush();
   assert.equal(declined, 0); assert.match(text(h.render()), /already accepted/); assert.deepEqual(busy, [true, false]);
-  h.find('button', 'Decline offer').props.onClick(); reply(Response.json({ ok: true })); await flush(); assert.equal(declined, 1);
+  confirm().props.onClick(); reply(Response.json({ ok: true })); await flush(); assert.equal(declined, 1);
 });
 
 test('accept and decline cannot run together even before React rerenders', async () => {
   let accepted = 0, resolve;
   const props = { job: { id: 'offer', status: 'MATCHED', type: 'DELIVERY', pickupLabel: 'Market', dropoffLabel: 'Town hall', totalFare: 100, createdAt: new Date().toISOString(), scheduledAt: null, paymentMethod: 'CASH', assignmentExpiresAt: new Date(Date.now() + 45000).toISOString() }, onAccept: () => { accepted++; return new Promise(done => resolve = done); }, onReleased() {} };
   const h = ui('src/components/fetchit/rider/job-preview.tsx', 'JobPreview', props, {
-    '@/lib/rider-workspace': { formatJobTime: () => '', isUpcomingJob: () => false, jobTiming: () => ({ kind: 'now', label: 'Pickup now' }) },
-    '@/lib/payment-policy': { demoSplit: () => ({}), isDemoPayment: () => false }, './job-route-map': { JobRouteMap: 'map' }, './offer-countdown': { OfferCountdown: 'countdown' }, './decline-offer': { DeclineOffer: 'decline' },
+    '@/lib/rider-workspace': { compactAddress: value => value, riderShareForJob: job => job.totalFare, formatJobTime: () => '', isUpcomingJob: () => false, jobTiming: () => ({ kind: 'now', label: 'Pickup now' }) },
+    '@/lib/payment-policy': { cashDueForBooking: fare => Number(fare), demoSplit: () => ({}), isDemoPayment: () => false }, '@/lib/eta-policy': { travelTimeRange: () => '' }, './job-route-map': { JobRouteMap: 'map' }, './offer-countdown': { OfferCountdown: 'countdown' }, './decline-offer': { DeclineOffer: 'decline' },
   }, { setInterval() {}, clearInterval() {} });
   assert.match(text(h.render()), /You earn · collect in cash.*₱.*100\.00.*Pickup.*Market.*Drop-off.*Town hall/);
   assert.equal(h.find('map'), undefined);

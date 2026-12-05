@@ -1,17 +1,19 @@
 "use client";
 import { startBookingTiming } from '@/lib/booking-client-timing';
 import { savedMutation } from '@/lib/booking-mutation-client';
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useVisiblePoll } from "@/hooks/use-visible-poll";
 import type { PickupProgress as Progress } from "@/lib/pickup-progress";
-export function PickupProgress({ bookingId, disabled = false, onActionFailure }: { bookingId: string; disabled?: boolean; onActionFailure?: () => void }) {
+export function PickupProgress({ bookingId, disabled = false, onActionFailure, onArrivalChange }: { bookingId: string; disabled?: boolean; onActionFailure?: () => void; onArrivalChange: (arrived: boolean) => void }) {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const version = useRef(0);
+  const arrived = progress?.stage === "ARRIVED";
+  useEffect(() => onArrivalChange(arrived), [arrived, onArrivalChange]);
   async function refresh(signal?: AbortSignal) {
     if (pending.current) return;
     const request = ++version.current;
@@ -44,13 +46,12 @@ export function PickupProgress({ bookingId, disabled = false, onActionFailure }:
     }
     finally { pending.current = false; setBusy(false); timing.finish(outcome); }
   }
-  return <section className="space-y-3 rounded-xl border p-4" aria-label="Pickup arrival">
-    <h3 className="font-medium">Pickup progress</h3>
-    <p role="status" className="text-sm text-muted-foreground">{progress?.stage === "ARRIVED" ? "You confirmed arrival at pickup. Meet the passenger and verify their code before boarding." : progress?.stage === "HEADING" ? "The customer knows you’re heading to pickup. Confirm arrival when you reach the meeting point." : progress ? "Let the customer know when you start heading to pickup." : loaded ? "Pickup progress is no longer available. Check the latest booking status." : error ? "Pickup progress is unavailable. Retry when connected." : "Checking pickup progress…"}</p>
-    <div className="flex flex-wrap gap-2">
-      {progress?.stage === "ACCEPTED" && <Button type="button" variant="outline" disabled={busy || disabled} onClick={() => void confirm("HEADING")}>I’m heading to pickup</Button>}
-      {progress && progress.stage !== "ARRIVED" && <Button type="button" disabled={busy || disabled} onClick={() => void confirm("ARRIVED")}>{busy ? "Updating…" : "I’ve arrived at pickup"}</Button>}
-    </div>
+  return <section className="rd-pickup-progress" aria-label="Pickup progress">
+    <p role="status" className="rd-help">{arrived ? "Arrived at pickup" : progress?.stage === "HEADING" ? "Customer notified you’re on the way." : loaded && !progress ? "Pickup status changed. Check the booking again." : !progress && !error ? "Checking pickup status…" : ""}</p>
+    {progress && !arrived && <div className="rd-action-row">
+      <Button type="button" disabled={busy || disabled} onClick={() => void confirm("ARRIVED")}>{busy ? "Updating pickup…" : "I’ve arrived at pickup"}</Button>
+      {progress.stage === "ACCEPTED" && <Button type="button" variant="outline" className="rd-heading-action" disabled={busy || disabled} onClick={() => void confirm("HEADING")}>On my way</Button>}
+    </div>}
     {error && <div role="alert" className="space-y-2 text-sm"><p>{error}</p><Button type="button" variant="outline" disabled={busy || disabled} onClick={() => void refresh().catch(() => {})}>Refresh pickup progress</Button></div>}
   </section>;
 }

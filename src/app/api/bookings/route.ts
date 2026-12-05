@@ -22,6 +22,10 @@ export async function GET(req: NextRequest) {
   const filter = url.searchParams.get("filter") || "active"; // active | history | all
   const date = filter === 'history' ? url.searchParams.get('date') || '' : '';
   const basis = filter === 'history' ? url.searchParams.get('dateBasis') || 'created' : 'created';
+  const historyStatus = filter === 'history' ? url.searchParams.get('historyStatus') : null;
+  if (historyStatus !== null && historyStatus !== 'DELIVERED' && historyStatus !== 'CANCELLED') {
+    return NextResponse.json({ error: 'Choose Completed or Cancelled.' }, { status: 400 });
+  }
   if (basis !== 'created' && basis !== 'finished') return NextResponse.json({ error: 'Choose booking date or completed/cancelled date.' }, { status: 400 });
   const dateWhere = date ? riderHistoryDateWhere(date, basis) : null;
   if (date && !dateWhere) return NextResponse.json({ error: 'Choose a valid history date.' }, { status: 400 });
@@ -38,12 +42,17 @@ export async function GET(req: NextRequest) {
     filter === "active"
       ? { status: { in: ["ACCEPTED", "PICKED_UP", "IN_TRANSIT"] } }
       : filter === "history"
-        ? { status: { in: ["DELIVERED", "CANCELLED"] } }
+        ? { status: historyStatus ?? { in: ["DELIVERED", "CANCELLED"] } }
         : {};
+
+  const orderBy: Prisma.BookingOrderByWithRelationInput[] = [];
+  if (historyStatus === 'CANCELLED') orderBy.push({ cancelledAt: { sort: 'desc', nulls: 'last' } });
+  if (historyStatus === 'DELIVERED') orderBy.push({ deliveredAt: { sort: 'desc', nulls: 'last' } });
+  orderBy.push({ createdAt: 'desc' }, { id: 'desc' });
 
   const bookings = await db.booking.findMany({
     where: { ...where, ...statusFilter, ...dateWhere },
-    orderBy: { createdAt: "desc" },
+    orderBy,
     include: { dispatch: { select: dispatchSelect },
       customer: { select: { id: true, name: true, phone: true } },
       rider: { select: riderSelect },

@@ -51,7 +51,7 @@ test('cash controls remain locked before arrival and appear only at the correct 
  const h=paymentHarness();await h.ready();assert(h.find('form'));assert.equal(h.find('button','I’m at drop-off'),undefined);
 });
 test('an amount entered by the customer that differs from the fare is explained before any POST',async()=>{
- const h=paymentHarness(cash,false,'CUSTOMER');await h.ready();h.find('input').props.onChange({target:{value:'100'}});await h.find('form').props.onSubmit({preventDefault(){}});assert.equal(h.requests.filter(r=>r.method==='POST').length,0);assert.match(text(h.render()),/fare is ₱162.00/);
+ const h=paymentHarness(cash,false,'CUSTOMER');await h.ready();h.find('input').props.onChange({target:{value:'100'}});await h.find('form').props.onSubmit({preventDefault(){}});assert.equal(h.requests.filter(r=>r.method==='POST').length,0);assert.match(text(h.render()),/Cash due is ₱162\.00/);
 });
 
 test('cash activity splits confirmed cash into rider earnings and saved fees with exact centavos', async () => {
@@ -72,8 +72,8 @@ test('cash activity splits confirmed cash into rider earnings and saved fees wit
    assert.equal(where.status, 'DELIVERED');
    assert.equal(where.paymentMethod, 'CASH');
    assert.equal(where.paymentStatus, 'PAID');
-   assert.equal(where.customerPaidAt.not, null);
-   assert.equal(where.riderReceivedAt.not, null);
+   assert.equal(where.OR[0].customerPaidAt.not, null);
+   assert.equal(where.OR[0].riderReceivedAt.not, null);
    return bookings;
  } }, riderFeeRemittance: {
   aggregate: async ({ where }) => { assert.equal(where.riderId, 'rider-a'); return { _sum: { amount: '4.33' } }; },
@@ -87,6 +87,8 @@ test('cash activity splits confirmed cash into rider earnings and saved fees wit
   'next/server': { NextResponse: Response },
   '@/lib/rider-cash-fees': cashFees,
   '@/lib/rider-access': { getRiderSession: async () => session },
+  '@/lib/rider-fee-xendit': { isRiderFeeTestEnabled: () => false },
+  '@/lib/rider-fee-xendit-ledger': {},
   '@/lib/db': { db: { $transaction: (fn, options) => { assert.equal(options.isolationLevel, 'RepeatableRead'); return fn(tx); } } },
  }, { Response });
  const request = new Request('https://rider.test/api/rider/cash-activity');
@@ -96,7 +98,7 @@ test('cash activity splits confirmed cash into rider earnings and saved fees wit
  const response = await api.GET(request);
  assert.equal(response.headers.get('cache-control'), 'private, no-store');
  assert.deepEqual(await response.json(), {
-   collected: 154.36, riderEarnings: 144.36, bookingFees: 10, remitted: 4.33, outstanding: 5.67, credit: 0, faresNeedingReview: 2, hasMoreHistory: false,
+   collected: 154.36, riderEarnings: 144.36, rewardCredits: 0, bookingFees: 10, remitted: 4.33, outstanding: 5.67, credit: 0, faresNeedingReview: 2, hasMoreHistory: false,
    history: [{ id: 'entry-1', amount: 4.33, reference: 'RECEIPT-1', reason: null, createdAt: '2026-11-30T01:00:00.000Z', reversalOf: null, reversed: false }],
  });
 });

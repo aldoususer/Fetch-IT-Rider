@@ -57,14 +57,12 @@ export async function GET(req: NextRequest) {
       customer: { select: { id: true, name: true, phone: true } },
       rider: { select: riderSelect },
   } as const;
-  // Show scheduled requests now without making them claimable before pickup.
-  // Separate queries keep future bookings from displacing jobs available now.
-  const [jobs, upcoming] = await Promise.all([
-    db.booking.findMany({ where: { ...where, type: { in: services } }, orderBy: { createdAt: "asc" }, take: 50, include }),
-    db.booking.findMany({ where: { ...where, type: { in: services }, AND: [{ scheduledAt: { gt: now } }, dispatchPaymentWhere, { NOT: staleRequestWhere(now) }, { status: 'PENDING', riderId: null, NOT: { excludedRiderIds: { has: session.uid } } }] }, orderBy: { scheduledAt: "asc" }, take: 50, include }),
-  ]);
-
-  const visible = (rows: typeof jobs) => rows.filter(job => (job.scheduledAt && job.scheduledAt > now || usableMatchingLocation(rider.riderPresence, now.getTime())) && approvals.some(a => a.service === job.type && approvalCoversRoute(a, job))).map(job => riderJobView(bookingView(job)));
-
-  return NextResponse.json({ jobs: visible(jobs), upcomingJobs: visible(upcoming), checkedAt: now.toISOString() }, { headers: { "Cache-Control": "private, no-store" } });
+  const jobs = usableMatchingLocation(rider.riderPresence, now.getTime()) ? await db.booking.findMany({
+    where: { ...where, type: { in: services } },
+    orderBy: [{ status: "desc" }, { createdAt: "asc" }],
+    take: 50,
+    include,
+  }) : [];
+  const visible = jobs.filter(job => approvals.some(a => a.service === job.type && approvalCoversRoute(a, job))).map(job => riderJobView(bookingView(job)));
+  return NextResponse.json({ jobs: visible, upcomingJobs: [], checkedAt: now.toISOString() }, { headers: { "Cache-Control": "private, no-store" } });
 }

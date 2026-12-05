@@ -1,0 +1,110 @@
+import { RiderError } from "./rider-access";
+import { amountInCents } from "./payment-policy";
+
+const sandboxHosts = ["dev.xen.to", "checkout-staging.xendit.co"];
+const sessionIdPattern = /^ps-[a-f0-9]{24}$/i;
+const paymentIdPattern = /^py-[a-z0-9-]{1,80}$/i;
+const minTestAmount = 100;
+export const maxTestAmount = 10_000_000;
+export { minTestAmount };
+
+type Session = { id: string; status: "ACTIVE"; url: string }
+  | { id: string; status: "COMPLETED"; paymentId: string }
+  | { id: string; status: "EXPIRED" | "CANCELED" };
+type Intent = { id: string; amountCents: number };
+
+export function isRiderFeeTestEnabled(riderId: string) {
+  // Explicit development credential and an individually designated test persona.
+  return riderId === process.env.RIDER_FEE_XENDIT_TEST_RIDER_ID?.trim()
+    && /^xnd_development_[A-Za-z0-9+/=_-]+$/.test(process.env.XENDIT_TEST_SECRET_KEY?.trim() ?? "");
+}
+
+function checkoutUrl(value: unknown) {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password && !url.port
+      && sandboxHosts.includes(url.hostname) ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+async function request(path: string, body?: object) {
+  const key = process.env.XENDIT_TEST_SECRET_KEY?.trim() ?? "";
+  if (!/^xnd_development_[A-Za-z0-9+/=_-]+$/.test(key)) throw new RiderError("Xendit Test Mode is unavailable.", 503);
+  let response: Response;
+  try {
+    response = await fetch("https://api.xendit.co" + path, {
+      method: body ? "POST" : "GET",
+      headers: { Authorization: "Basic " + Buffer.from(key + ":").toString("base64"), "Content-Type": "application/json", "api-version": "2024-11-11" },
+      body: body && JSON.stringify(body),
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch {
+    throw new RiderError("Xendit did not respond. Try checking again.", 502);
+  }
+  if (!response.ok) throw new RiderError("Xendit could not process this test checkout. Try again.", 502);
+  return response.json().catch(() => null);
+}
+
+function verifySession(value: unknown, intent: Intent, sessionId?: string): Session {
+  const data = value as Record<string, unknown> | null;
+  const id = data?.payment_session_id;
+  if (!data || typeof id !== "string" || !sessionIdPattern.test(id) || (sessionId && id !== sessionId)
+      || data.reference_id !== intent.id || data.country !== "PH" || data.currency !== "PHP"
+      || data.session_type !== "PAY" || data.mode !== "PAYMENT_LINK" || amountInCents(data.amount) !== intent.amountCents) {
+    throw new RiderError("Xendit returned a session that did not match this test checkout.", 502);
+  }
+  const status = data.status;
+  if (status === "ACTIVE") {
+    const url = checkoutUrl(data.payment_link_url);
+    if (url) return { id, status, url };
+  }
+  if (status === "COMPLETED" && typeof data.payment_id === "string" && paymentIdPattern.test(data.payment_id)) {
+    return { id, status, paymentId: data.payment_id };
+  }
+  if (status === "EXPIRED" || status === "CANCELED") return { id, status };
+  throw new RiderError("Xendit has not returned a verifiable result yet.", 502);
+}
+
+export async function startRiderFeeTestSession(intent: Intent, expiresAt: Date) {
+  const origin = process.env.RIDER_FEE_XENDIT_RETURN_ORIGIN?.trim();
+  const site = origin ? URL.parse(origin) : null;
+  const returnUrl = site?.protocol === "https:" && !site.username && !site.password
+    ? new URL("/?feePayment=return", site.origin).href
+    : null;
+  const data = await request("/sessions", {
+    reference_id: intent.id,
+    customer: { reference_id: intent.id, type: "INDIVIDUAL", individual_detail: { given_names: "Fetch", surname: "Tester" } },
+    session_type: "PAY",
+    mode: "PAYMENT_LINK",
+    capture_method: "AUTOMATIC",
+    allow_save_payment_method: "DISABLED",
+    amount: intent.amountCents / 100,
+    currency: "PHP",
+    country: "PH",
+    allowed_payment_channels: ["GCASH"],
+    expires_at: expiresAt.toISOString(),
+    description: "Fetch-It rider booking fees (test)",
+    ...(returnUrl && { success_return_url: returnUrl, cancel_return_url: returnUrl }),
+  });
+  return verifySession(data, intent);
+}
+
+export async function checkRiderFeeTestSession(intent: Intent & { providerSessionId: string }) {
+  const sessionId = intent.providerSessionId;
+  if (!sessionIdPattern.test(sessionId)) throw new RiderError("Invalid test checkout.", 409);
+  const session = verifySession(await request("/sessions/" + sessionId), intent, sessionId);
+  if (session.status === "COMPLETED") {
+    const payment = await request("/v3/payments/" + encodeURIComponent(session.paymentId));
+    if (payment?.payment_id !== session.paymentId || payment?.status !== "SUCCEEDED"
+        || payment?.country !== "PH" || payment?.currency !== "PHP" || payment?.channel_code !== "GCASH"
+        || amountInCents(payment?.request_amount) !== intent.amountCents) {
+      throw new RiderError("Xendit has not confirmed this test payment yet. Check again shortly.", 502);
+    }
+  }
+  return session;
+}

@@ -2,17 +2,23 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { readFareSnapshot } from "./fare-policy";
 import { amountInCents, cashDueForBooking, confirmationsMatch, rewardCoversFare } from "./payment-policy";
 
-export async function readCashFeeTotals(db: Pick<Prisma.TransactionClient, "booking">, riderId: string) {
-  const bookings = await db.booking.findMany({
+type CashPeriod = { start: Date; end: Date };
+
+function readConfirmedCashBookings(db: Pick<Prisma.TransactionClient, "booking">, riderId: string, period?: CashPeriod) {
+  return db.booking.findMany({
     where: {
       riderId,
       status: "DELIVERED",
       paymentMethod: "CASH",
       paymentStatus: "PAID",
       OR: [{ customerPaidAt: { not: null }, riderReceivedAt: { not: null } }, { type: "RIDE", rewardStamps: 20 }],
+      ...(period && { deliveredAt: { gte: period.start, lt: period.end } }),
     },
-    select: { type: true, totalFare: true, fareBreakdown: true, rewardDiscount: true, rewardStamps: true, customerPaidAmount: true, riderReceivedAmount: true },
+    select: { type: true, totalFare: true, fareBreakdown: true, rewardDiscount: true, rewardStamps: true, customerPaidAmount: true, riderReceivedAmount: true, deliveredAt: true },
   });
+}
+
+function summarizeCashBookings(bookings: Awaited<ReturnType<typeof readConfirmedCashBookings>>) {
   let collectedCents = 0;
   let feeCents = 0;
   let rewardCreditCents = 0;
@@ -39,6 +45,19 @@ export async function readCashFeeTotals(db: Pick<Prisma.TransactionClient, "book
     rewardCreditCents += Math.max(0, transport - cash);
   }
   return { collectedCents, feeCents, rewardCreditCents, faresNeedingReview };
+}
+
+export async function readCashFeeTotals(db: Pick<Prisma.TransactionClient, "booking">, riderId: string) {
+  return summarizeCashBookings(await readConfirmedCashBookings(db, riderId));
+}
+
+export async function readCashEarningsByDay(db: Pick<Prisma.TransactionClient, "booking">, riderId: string, days: (CashPeriod & { day: string })[]) {
+  if (!days.length) return [];
+  const bookings = await readConfirmedCashBookings(db, riderId, { start: days[0].start, end: days[days.length - 1].end });
+  return days.map(({ day, start, end }) => {
+    const { collectedCents, feeCents, rewardCreditCents } = summarizeCashBookings(bookings.filter(({ deliveredAt }) => deliveredAt && deliveredAt >= start && deliveredAt < end));
+    return { date: day, earned: (collectedCents - feeCents + rewardCreditCents) / 100 };
+  });
 }
 
 export async function readRiderCashActivity(db: PrismaClient, riderId: string, page = 1) {

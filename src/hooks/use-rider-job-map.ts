@@ -4,7 +4,7 @@ import { GOOGLE_MAP_FAILURE, loadRiderGoogleMaps } from '@/lib/rider-google-maps
 import { googleRiderMap, standardRiderMap, type RiderMap } from '@/lib/rider-map-renderer';
 import type { RoadRoute, RoutePoint } from '@/lib/road-routing';
 
-export function useRiderJobMap(host: RefObject<HTMLDivElement | null>, pickup: RoutePoint, dropoff: RoutePoint, road: RoadRoute | null, rider: RoutePoint | null, valid: boolean, alternative?: RoadRoute | null, onCompare?: () => void) {
+export function useRiderJobMap(host: RefObject<HTMLDivElement | null>, pickup: RoutePoint, dropoff: RoutePoint, road: RoadRoute | null, rider: RoutePoint | null, valid: boolean, alternative?: RoadRoute | null, onCompare?: () => void, autoTraffic = true) {
   const adapter = useRef<RiderMap | null>(null), latest = useRef({ road, rider, alternative, onCompare });
   const [state, setState] = useState<'loading' | 'google' | 'standard' | 'error'>('loading');
   const [traffic, setTraffic] = useState<'off' | 'on' | 'unavailable'>('off');
@@ -19,8 +19,8 @@ export function useRiderJobMap(host: RefObject<HTMLDivElement | null>, pickup: R
     const wasLoaded = !!latest.current.road;
     Object.assign(latest.current, { road, alternative, onCompare });
     adapter.current?.route(road, alternative, onCompare);
-    setMapTraffic(!!road && (!wasLoaded || trafficEnabled.current));
-  }, [road, alternative, onCompare, setMapTraffic]);
+    setMapTraffic(!!road && (trafficEnabled.current || autoTraffic && !wasLoaded));
+  }, [road, alternative, onCompare, autoTraffic, setMapTraffic]);
   useEffect(() => { latest.current.rider = rider; adapter.current?.rider(rider); }, [rider?.lat, rider?.lng]);
   useEffect(() => {
     const element = host.current;
@@ -51,7 +51,7 @@ export function useRiderJobMap(host: RefObject<HTMLDivElement | null>, pickup: R
         if (disposed || fallingBack) return;
         adapter.current = googleRiderMap(element, sdk, pickup, dropoff);
         trafficEnabled.current = false; setTraffic('off');
-        sync(); setMapTraffic(!!latest.current.road); setState('google');
+        sync(); setMapTraffic(autoTraffic && !!latest.current.road); setState('google');
       } catch { if (!disposed) await fallback(); }
       finally { clearTimeout(timer); }
     };
@@ -62,7 +62,7 @@ export function useRiderJobMap(host: RefObject<HTMLDivElement | null>, pickup: R
     if (observer) observer.observe(element); else void start();
     return () => { disposed = true; controller.abort(); observer?.disconnect(); resize.disconnect(); window.removeEventListener(GOOGLE_MAP_FAILURE, failed); adapter.current?.destroy(); adapter.current = null; };
     // Route, GPS, stage and resize updates must not create billable maps.
-  }, [host, pickup.lat, pickup.lng, dropoff.lat, dropoff.lng, valid, setMapTraffic]);
+  }, [host, pickup.lat, pickup.lng, dropoff.lat, dropoff.lng, valid, autoTraffic, setMapTraffic]);
   return { state, traffic, toggleTraffic: () => {
     const enabled = !trafficEnabled.current;
     if (latest.current.road) setMapTraffic(enabled);

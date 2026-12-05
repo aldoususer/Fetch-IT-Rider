@@ -8,10 +8,11 @@ import { dispatchPaymentWhere } from "@/lib/dispatch";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getRiderSession } from "@/lib/rider-access";
-import { offersPaused, pauseMessage } from '@/lib/rider-cancellation-policy';
+import { cancellationDay, offersPaused, pauseMessage } from '@/lib/rider-cancellation-policy';
 import { riderCancellationSummary } from '@/lib/rider-cancellation';
+import { readCashEarningsByDay } from '@/lib/rider-cash-fees';
 
-export async function GET() {
+export async function GET(request: Request) {
   const session = await getRiderSession();
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -23,13 +24,12 @@ export async function GET() {
     );
   }
 
-  const active = await db.booking.count({
-    where: { riderId: session.uid, status: { in: ["ACCEPTED", "PICKED_UP", "IN_TRANSIT"] } },
-  });
-  const delivered = await db.booking.count({
-    where: { riderId: session.uid, status: "DELIVERED" },
-  });
-  const rider = await db.user.findUnique({ where: { id: session.uid }, include: { riderProfile: true, riderPresence: true } });
+  const [active, delivered, rider, dashboard] = await Promise.all([
+    db.booking.count({ where: { riderId: session.uid, status: { in: ["ACCEPTED", "PICKED_UP", "IN_TRANSIT"] } } }),
+    db.booking.count({ where: { riderId: session.uid, status: "DELIVERED" } }),
+    db.user.findUnique({ where: { id: session.uid }, include: { riderProfile: true, riderPresence: true } }),
+    new URL(request.url).searchParams.get('dashboard') === '1' ? readDashboard(session.uid) : undefined,
+  ]);
   let available = 0;
   const cancellationPaused = offersPaused(rider?.riderPresence);
   const matchingReady = !cancellationPaused && !!rider?.riderPresence?.isOnline && usableMatchingLocation(rider.riderPresence) && !!await db.customerPushSubscription.findFirst({where:{customerId:session.uid},select:{id:true}});
@@ -58,6 +58,7 @@ export async function GET() {
     matchingPauseReason: cancellationPaused ? pauseMessage(rider!.riderPresence!.offerPausedUntil!) : !usableMatchingLocation(rider?.riderPresence) ? 'New offers paused. Open Rider and refresh your location.' : !matchingReady ? 'New offers paused. Enable notifications on this device.' : null,
     cancellation: await riderCancellationSummary(db, session.uid, new Date(), rider?.riderPresence ?? null),
     completedJobs: delivered,
+    dashboard,
     availableJobs: available,
     rating: rider?.riderProfile?.rating ?? 5.0,
     totalDeliveries: rider?.riderProfile?.totalDeliveries ?? 0,
@@ -69,4 +70,19 @@ export async function GET() {
     vehicleClass: rider?.riderProfile?.vehicleClass,
     vehiclePlate: rider?.riderProfile?.vehiclePlate,
   });
+}
+
+async function readDashboard(riderId: string) {
+  const day = cancellationDay(new Date());
+  const days = Array.from({ length: 7 }, (_, index) => cancellationDay(new Date(day.start.getTime() - (6 - index) * 86_400_000)));
+  const [completed, weeklyEarnings, recent] = await Promise.all([
+    db.booking.count({ where: { riderId, status: 'DELIVERED', deliveredAt: { gte: day.start, lt: day.end } } }),
+    readCashEarningsByDay(db, riderId, days),
+    db.booking.findFirst({
+      where: { riderId, status: { in: ['DELIVERED', 'CANCELLED'] } },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, refCode: true, type: true, status: true, dropoffLabel: true },
+    }),
+  ]);
+  return { completed, cashEarned: weeklyEarnings.at(-1)?.earned ?? 0, weeklyEarnings, recent };
 }
