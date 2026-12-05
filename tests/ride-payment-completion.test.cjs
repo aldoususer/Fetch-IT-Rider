@@ -36,17 +36,58 @@ test('rider endpoints block starting and completing a ride until the correspondi
  assert.equal((await api(paid).run()).status,200);
 });
 const text=node=>typeof node==='string'?node:Array.isArray(node)?node.map(text).join(' '):node&&typeof node==='object'?text(node.props?.children):'';
-function flow(record=base){const file='src/components/fetchit/rider/rider-dashboard.tsx',source=fs.readFileSync(file,'utf8'),ast=ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),fn=ast.statements.find(s=>ts.isFunctionDeclaration(s)&&s.name.text==='ActiveJobFlow');
+function flow(record=base,{applyUpdates=false}={}){const file='src/components/fetchit/rider/rider-dashboard.tsx',source=fs.readFileSync(file,'utf8'),ast=ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),fn=ast.statements.find(s=>ts.isFunctionDeclaration(s)&&s.name.text==='ActiveJobFlow');
  const constants=ast.statements.filter(s=>ts.isVariableStatement(s)&&s.declarationList.declarations.some(d=>['STATUS_STEPS','NEXT_STATUS'].includes(d.name.text))).map(s=>s.getText(ast)).join('\n');
- const slots=[];let index=0,requests=0,resolve;const effects=[];const hooks={useRef(initial){const i=index++;return slots[i]??={current:initial};},useState(initial){const i=index++;if(!(i in slots))slots[i]=initial;return[slots[i],v=>slots[i]=v];},useEffect(fn){index++;effects.push(fn);}};
+ const slots=[],bodies=[],updates=[];let index=0,resolve;const effects=[];const hooks={useRef(initial){const i=index++;return slots[i]??={current:initial};},useState(initial){const i=index++;if(!(i in slots))slots[i]=initial;return[slots[i],v=>slots[i]=v];},useEffect(fn){index++;effects.push(fn);}};
  const runtime={jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})};const globals={riderNextAction:require("./helpers/rider-next-action.cjs").riderNextAction,CustomerConfirmationChecklist:"CustomerConfirmationChecklist",rideConfirmationError:require("./helpers/ride-confirmation-policy.cjs").rideConfirmationError,...hooks,useAppStore: fn=>fn({user:{id:'rider'}}),SlowRequestFeedback:'SlowRequestFeedback',...clientTimingStub,savedMutation:async()=>null,AbortSignal,useToast:()=>({toast(){}}),useBookingRecovery:()=>({ready:true,recheck:async()=>{}}),cn:()=>'',statusLabel:s=>s,nextJobStop:()=>({label:'Drop-off',address:'Local test',navigation:'dropoff'}),riderShare:j=>j.totalFare,
- fetch:async()=>{requests++;return new Promise(done=>resolve=()=>done(Response.json({booking:{...paid,status:'DELIVERED'}})));},loadStatsThroughReload:async()=>{}};
+ fetch:async(_,options)=>{bodies.push(JSON.parse(options.body));return new Promise(done=>resolve=done);},loadStatsThroughReload:async()=>{},pickupCodeFeedback:message=>message};
  globals.validRoutePoint=point=>Number.isFinite(point?.lat)&&Number.isFinite(point?.lng);
- for(const name of ['Button','Card','CardContent','Stat','CheckCircle2','CircleDot','Users','Package','Navigation','Wallet','ChevronDown','PaymentCard','JobRouteMap','ReleaseBooking','PickupProgress','TrackingTicketCard','Phone','Label','KeyRound','Input','ProofCapture','ShieldCheck','Loader2'])globals[name]=name;
+ for(const name of ['Button','Card','CardContent','Stat','CheckCircle2','CircleDot','Users','Package','Navigation','Wallet','ChevronDown','PaymentCard','JobRouteMap','ReleaseBooking','PickupProgress','PickupQrScanner','TrackingTicketCard','Phone','Label','KeyRound','Input','ProofCapture','ShieldCheck','Loader2'])globals[name]=name;
  const module=load(file,{'react/jsx-runtime':runtime},globals,constants+'\nexport '+fn.getText(ast));
- const render=()=>{index=0;return module.ActiveJobFlow({job:record,connected:true,connectionReady:true,onUpdated(){},onClose(){},onDraftChange(){}});};
- return{render,find:(type,label)=>nodes(render()).find(n=>n.type===type&&(!label||text(n).trim()===label)),complete:()=>nodes(render()).find(n=>n.type==='Button'&&text(n).trim()==='Complete ride'),payment:()=>nodes(render()).find(n=>n.type==='PaymentCard'),get requests(){return requests;},finish(){resolve();}};
+ const render=()=>{index=0;return module.ActiveJobFlow({job:record,connected:true,connectionReady:true,onUpdated(booking){updates.push(booking);if(applyUpdates)record=booking;},onClose(){},onDraftChange(){}});};
+ return{render,find:(type,label)=>nodes(render()).find(n=>n.type===type&&(!label||text(n).trim()===label)),complete:()=>nodes(render()).find(n=>n.type==='Button'&&text(n).trim()==='Complete ride'),payment:()=>nodes(render()).find(n=>n.type==='PaymentCard'),get requests(){return bodies.length;},bodies,updates,finish(response=Response.json({booking:{...paid,status:'DELIVERED'}})){resolve(response);}};
 }
+
+const acceptedRide = { ...base, status: 'ACCEPTED', customerPickupConfirmedAt: null, customerDropoffConfirmedAt: null };
+
+test('manually entered six-digit pickup code preserves its leading zero', async () => {
+ const h = flow(acceptedRide, { applyUpdates: true });
+ h.find('Button', 'Enter pickup code').props.onClick();
+ h.find('Input').props.onChange({ target: { value: '01234' } });
+ assert.equal(h.requests, 0);
+ assert(h.find('Button', 'Verify pickup code').props.disabled);
+ h.find('Input').props.onChange({ target: { value: '012345' } });
+ const verification = h.find('Button', 'Verify pickup code').props.onClick();
+ assert.deepEqual(h.bodies, [{ status: 'PICKED_UP', otp: '012345' }]);
+ h.finish(Response.json({ booking: { ...acceptedRide, status: 'PICKED_UP' } }));
+ await verification;
+ assert.equal(h.updates.length, 1);
+ assert(h.find('CustomerConfirmationChecklist'));
+});
+
+test('QR submits the scanned code once and advances only after successful verification', async () => {
+ const h = flow(acceptedRide, { applyUpdates: true });
+ h.find('Button', 'Enter pickup code').props.onClick();
+ h.find('Input').props.onChange({ target: { value: '999999' } });
+ const scanner = h.find('PickupQrScanner');
+ const verification = scanner.props.onScan('012345');
+ scanner.props.onScan('012345');
+ assert.deepEqual(h.bodies, [{ status: 'PICKED_UP', otp: '012345' }]);
+ assert.equal(h.updates.length, 0);
+ assert.match(text(h.render()), /Verifying pickup code…/);
+ h.finish(Response.json({ error: 'Pickup code did not match.' }, { status: 400 }));
+ await verification;
+ assert.equal(h.updates.length, 0);
+ assert.equal(h.find('Input').props.value, '012345');
+ assert.match(text(h.render()), /Pickup code did not match/);
+ const retry = h.find('PickupQrScanner').props.onScan('001234');
+ h.finish(Response.json({ booking: { ...acceptedRide, status: 'PICKED_UP' } }));
+ await retry;
+ assert.deepEqual(h.bodies.at(-1), { status: 'PICKED_UP', otp: '001234' });
+ assert.equal(h.updates.length, 1);
+ assert(h.find('CustomerConfirmationChecklist'));
+ assert.equal(h.find('Button', 'Start trip'), undefined);
+});
 test('payment is the next action and completion only appears after saved payment is ready',async()=>{
  const h=flow();assert.equal(h.complete(),undefined);assert.equal(h.requests,0);assert(nodes(h.render()).some(n=>n.type==='Button'&&text(n)==='Review payment'));
  h.payment().props.onPaymentReady(true);assert.equal(h.complete().props.disabled,false);const button=h.complete(),first=button.props.onClick(),second=button.props.onClick();assert.equal(h.requests,1);h.finish();await Promise.all([first,second]);

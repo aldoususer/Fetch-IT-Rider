@@ -26,7 +26,7 @@ export function PickupQrScanner({ bookingId, disabled, onScan }: {
         scanCallback.current(result.code);
         setActive(false);
         setError(null);
-        setMessage("Pickup code scanned. Verify the code below to confirm boarding.");
+        setMessage("");
         return true;
       },
       onError: text => { setActive(false); setMessage(""); setError(text); },

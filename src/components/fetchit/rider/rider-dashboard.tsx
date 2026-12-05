@@ -824,18 +824,21 @@ function ActiveJobFlow({
   }, [ready, ownerId, job.id, job.riderId, job.type, status]);
 
 
-  async function advance(to: BookingStatus) {
-    if (advancePending.current || !ready || rideConfirmationError(job, to) || (to === 'DELIVERED' && !paymentReady)) return; advancePending.current = true;
+  async function advance(to: BookingStatus, code = pickupOtp) {
+    const verifyingPickup = isRide && to === "PICKED_UP";
+    if (advancePending.current || !ready || rideConfirmationError(job, to) || (to === 'DELIVERED' && !paymentReady)) return;
+    if (verifyingPickup && !/^\d{6}$/.test(code)) return;
+    advancePending.current = true;
     const timing = startBookingTiming("job_status");
     let outcome: "confirmed" | "recovered" | "failed" | "uncertain" = "uncertain";
     let uncertain = true;
-    setUpdating(true); setActionPhase("Sending your booking update…");
+    setUpdating(true); setActionPhase(verifyingPickup ? "Verifying pickup code…" : "Sending your booking update…");
     setPickupOtpError(null);
     try {
       const res = await fetch(`/api/bookings/${job.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json", ...timing.headers }, signal: AbortSignal.timeout(15000),
-        body: JSON.stringify({ status: to, ...(isRide && to === "PICKED_UP" ? { otp: pickupOtp } : {}) }),
+        body: JSON.stringify({ status: to, ...(verifyingPickup ? { otp: code } : {}) }),
       });
       timing.response(res); uncertain = res.ok || res.status >= 500;
       const data = await res.json();
@@ -870,7 +873,7 @@ function ActiveJobFlow({
       }
       outcome = uncertain ? "uncertain" : "failed";
       void recovery.recheck();
-      if (isRide && to === "PICKED_UP") { setPickupOtpError(pickupCodeFeedback(e instanceof Error ? e.message : "Could not verify the pickup code.")); return; }
+      if (verifyingPickup) { setPickupOtpError(pickupCodeFeedback(e instanceof Error ? e.message : "Could not verify the pickup code.")); return; }
       toast({
         title: "Update failed",
         description: e instanceof Error ? e.message : "Unknown error",
@@ -968,7 +971,11 @@ function ActiveJobFlow({
               <Button variant="ghost" disabled={updating} onClick={() => setPickupCodeOpen(false)}>Hide code entry</Button>
             </div>
             <p className="text-sm text-muted-foreground">Scan the passenger’s QR or enter their 6-digit code.</p>
-            <PickupQrScanner bookingId={job.id} disabled={!ready || updating} onScan={code => { setPickupOtp(code); setPickupOtpError(null); }} />
+            <PickupQrScanner bookingId={job.id} disabled={!ready || updating} onScan={code => {
+              if (advancePending.current) return;
+              setPickupOtp(code);
+              return advance("PICKED_UP", code);
+            }} />
             <Input ref={pickupInput} id={`pickup-otp-${job.id}`} inputMode="numeric" autoComplete="off" maxLength={6} placeholder="6-digit code" value={pickupOtp} disabled={updating} onChange={event => { setPickupOtp(event.target.value.replace(/\D/g, "").slice(0, 6)); setPickupOtpError(null); }} aria-invalid={!!pickupOtpError} className="font-mono text-lg tracking-widest" />
             {pickupOtpError && <p role="alert" className="text-sm text-destructive">{pickupOtpError}</p>}
           </CardContent>
