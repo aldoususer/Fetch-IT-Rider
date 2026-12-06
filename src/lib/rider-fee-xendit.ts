@@ -15,8 +15,8 @@ const paymentChannels = [
   { code: "GRABPAY", min: 100, max: 10_000_000 },
   { code: "QRPH", min: 100, max: 5_000_000 },
   { code: "CARDS", min: 2_000, max: 70_000_000 },
-  { code: "BPI_ONLINE_BANKING", min: 100, max: 25_000_000 },
-  { code: "INSTAPAY_ONLINE_BANKING", min: 100, max: 3_500_000 },
+  { code: "BPI_DIRECT_DEBIT", min: 100, max: 50_000_000 },
+  { code: "UBP_DIRECT_DEBIT", min: 100, max: 10_000_000 },
 ] as const;
 
 function eligibleChannels(amountCents: number) {
@@ -118,7 +118,7 @@ export async function checkRiderFeeTestSession(intent: Intent & { providerSessio
     const payment = await request("/v3/payments/" + encodeURIComponent(session.paymentId));
     if (payment?.payment_id !== session.paymentId || payment?.status !== "SUCCEEDED"
         || payment?.country !== "PH" || payment?.currency !== "PHP"
-        || !session.allowedChannels.includes(payment?.channel_code) || !eligibleChannels(intent.amountCents).includes(payment?.channel_code)
+        || !session.allowedChannels.includes(payment?.channel_code)
         || amountInCents(payment?.request_amount) !== intent.amountCents) {
       throw new RiderError("Xendit has not confirmed this test payment yet. Check again shortly.", 502);
     }

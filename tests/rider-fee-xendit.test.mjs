@@ -51,9 +51,9 @@ test('checkout offers PHP channels within the payment amount limits', async () =
     });
   });
   for (const [amountCents, channels] of [
-    [200, ['GCASH', 'PAYMAYA', 'GRABPAY', 'QRPH', 'BPI_ONLINE_BANKING', 'INSTAPAY_ONLINE_BANKING']],
-    [2_000, ['GCASH', 'PAYMAYA', 'GRABPAY', 'QRPH', 'CARDS', 'BPI_ONLINE_BANKING', 'INSTAPAY_ONLINE_BANKING']],
-    [5_000_001, ['GCASH', 'PAYMAYA', 'GRABPAY', 'CARDS', 'BPI_ONLINE_BANKING']],
+    [200, ['GCASH', 'PAYMAYA', 'GRABPAY', 'QRPH', 'BPI_DIRECT_DEBIT', 'UBP_DIRECT_DEBIT']],
+    [2_000, ['GCASH', 'PAYMAYA', 'GRABPAY', 'QRPH', 'CARDS', 'BPI_DIRECT_DEBIT', 'UBP_DIRECT_DEBIT']],
+    [5_000_001, ['GCASH', 'PAYMAYA', 'GRABPAY', 'CARDS', 'BPI_DIRECT_DEBIT', 'UBP_DIRECT_DEBIT']],
   ]) {
     assert.equal((await integration.startRiderFeeTestSession({ id, amountCents }, new Date())).status, 'ACTIVE');
     assert.deepEqual(request.allowed_payment_channels, channels);
@@ -76,10 +76,13 @@ test('reconciles only successful payments for the matching amount and allowed ch
 
   channel = 'GCASH';
   assert.equal((await integration.checkRiderFeeTestSession(intent)).paymentId, paymentId);
-  allowedChannels = ['GCASH', 'PAYMAYA', 'GRABPAY', 'QRPH', 'CARDS', 'BPI_ONLINE_BANKING', 'INSTAPAY_ONLINE_BANKING'];
+  allowedChannels = ['GCASH', 'PAYMAYA', 'GRABPAY', 'QRPH', 'CARDS', 'BPI_DIRECT_DEBIT', 'UBP_DIRECT_DEBIT'];
   for (channel of allowedChannels) {
     assert.equal((await integration.checkRiderFeeTestSession(intent)).paymentId, paymentId);
   }
+  channel = 'BPI_ONLINE_BANKING';
+  allowedChannels = ['GCASH', channel];
+  assert.equal((await integration.checkRiderFeeTestSession(intent)).paymentId, paymentId);
   allowedChannels = ['GCASH'];
   await assert.rejects(integration.checkRiderFeeTestSession(intent), /has not confirmed/);
   channel = 'GCASH';
