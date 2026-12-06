@@ -78,7 +78,7 @@ export function RiderFeeTestPayment({ activity, onUpdate }: { activity: RiderFee
       </label>
       <Button type="submit" className="min-h-12" disabled={busy}>{busy ? "Opening…" : "Pay with Xendit"}</Button>
     </form>}
-    {!pending && maximum > 0 && maximum < 1 && <p className="text-sm text-muted-foreground">GCash test payments start at ₱1.00.</p>}
+    {!pending && maximum > 0 && maximum < 1 && <p className="text-sm text-muted-foreground">Test payments start at ₱1.00.</p>}
     {feedback && <p className="mt-2 text-sm" role="status">{feedback}</p>}
   </section>;
 }

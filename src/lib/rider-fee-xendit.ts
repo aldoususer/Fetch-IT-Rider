@@ -8,8 +8,23 @@ const minTestAmount = 100;
 export const maxTestAmount = 10_000_000;
 export { minTestAmount };
 
+// Xendit bounds for PHP channels, in centavos.
+const paymentChannels = [
+  { code: "GCASH", min: 100, max: 10_000_000 },
+  { code: "PAYMAYA", min: 100, max: 10_000_000 },
+  { code: "GRABPAY", min: 100, max: 10_000_000 },
+  { code: "QRPH", min: 100, max: 5_000_000 },
+  { code: "CARDS", min: 2_000, max: 70_000_000 },
+  { code: "BPI_ONLINE_BANKING", min: 100, max: 25_000_000 },
+  { code: "INSTAPAY_ONLINE_BANKING", min: 100, max: 3_500_000 },
+] as const;
+
+function eligibleChannels(amountCents: number) {
+  return paymentChannels.filter(({ min, max }) => amountCents >= min && amountCents <= max).map(({ code }) => code);
+}
+
 type Session = { id: string; status: "ACTIVE"; url: string }
-  | { id: string; status: "COMPLETED"; paymentId: string }
+  | { id: string; status: "COMPLETED"; paymentId: string; allowedChannels: readonly unknown[] }
   | { id: string; status: "EXPIRED" | "CANCELED" };
 type Intent = { id: string; amountCents: number };
 
@@ -64,7 +79,8 @@ function verifySession(value: unknown, intent: Intent, sessionId?: string): Sess
     if (url) return { id, status, url };
   }
   if (status === "COMPLETED" && typeof data.payment_id === "string" && paymentIdPattern.test(data.payment_id)) {
-    return { id, status, paymentId: data.payment_id };
+    const allowedChannels = Array.isArray(data.allowed_payment_channels) ? data.allowed_payment_channels : ["GCASH"];
+    return { id, status, paymentId: data.payment_id, allowedChannels };
   }
   if (status === "EXPIRED" || status === "CANCELED") return { id, status };
   throw new RiderError("Xendit has not returned a verifiable result yet.", 502);
@@ -86,7 +102,7 @@ export async function startRiderFeeTestSession(intent: Intent, expiresAt: Date) 
     amount: intent.amountCents / 100,
     currency: "PHP",
     country: "PH",
-    allowed_payment_channels: ["GCASH"],
+    allowed_payment_channels: eligibleChannels(intent.amountCents),
     expires_at: expiresAt.toISOString(),
     description: "Fetch-It rider booking fees (test)",
     ...(returnUrl && { success_return_url: returnUrl, cancel_return_url: returnUrl }),
@@ -101,7 +117,8 @@ export async function checkRiderFeeTestSession(intent: Intent & { providerSessio
   if (session.status === "COMPLETED") {
     const payment = await request("/v3/payments/" + encodeURIComponent(session.paymentId));
     if (payment?.payment_id !== session.paymentId || payment?.status !== "SUCCEEDED"
-        || payment?.country !== "PH" || payment?.currency !== "PHP" || payment?.channel_code !== "GCASH"
+        || payment?.country !== "PH" || payment?.currency !== "PHP"
+        || !session.allowedChannels.includes(payment?.channel_code) || !eligibleChannels(intent.amountCents).includes(payment?.channel_code)
         || amountInCents(payment?.request_amount) !== intent.amountCents) {
       throw new RiderError("Xendit has not confirmed this test payment yet. Check again shortly.", 502);
     }
