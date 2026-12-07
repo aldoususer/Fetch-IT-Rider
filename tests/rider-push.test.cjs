@@ -20,6 +20,20 @@ test('server inbox deduplicates a foreground alert and preserves its existing re
  const local={id:'b:new',bookingId:'b',refCode:'FIT-B',kind:'new',title:'New delivery request',body:'Review route.',read:true,history:false,createdAt:'2026-10-30T10:00:00Z'};
  const server={...local,id:'server:n',serverId:'n',read:false};const merged=alerts.mergeRiderInbox([local],[server]);assert.equal(merged.items.length,1);assert.equal(merged.items[0].read,true);assert.equal(merged.acknowledge[0],'n');
 });
+test('dismissed alerts stay hidden after reloading and while an older inbox response is pending', () => {
+ const at = '2026-12-07T12:00:00.000Z';
+ const item = { id: 'server:one', serverId: 'one', bookingId: 'a', refCode: 'FIT-A', title: 'New delivery', body: 'Review it.', createdAt: at, read: false, history: false };
+ const other = { ...item, id: 'server:two', serverId: 'two', bookingId: 'b', refCode: 'RIDE-B' };
+ const baseline = { startedAt: at, checkedAt: at, available: [], statuses: {}, seen: [item.id, other.id], items: [item, other] };
+ const afterOne = alerts.dismissRiderAlerts(baseline, item, at);
+ const restored = alerts.readRiderAlertState(JSON.parse(JSON.stringify(afterOne)));
+ assert.equal(restored.items.length, 1);
+ assert.equal(alerts.visibleRiderAlerts([item, other], restored).map(row => row.id).join(','), other.id);
+ const afterAll = alerts.dismissRiderAlerts(restored, undefined, at);
+ const fresh = { ...item, id: 'server:three', serverId: 'three', createdAt: '2026-12-07T12:00:01.000Z' };
+ const advanced = alerts.advanceRiderAlerts(afterAll, { checkedAt: fresh.createdAt, assigned: [], available: [] }).state;
+ assert.equal(alerts.visibleRiderAlerts([item, other, fresh], advanced).map(row => row.id).join(','), fresh.id);
+});
 test('a late recovery response cannot reopen a terminal booking',()=>{for(const status of ['CANCELLED','DELIVERED']){const current={status,updatedAt:'2026-10-30T10:00:00Z'};assert.equal(workspace.mergeRiderJob(current,{status:'ACCEPTED',updatedAt:'2026-10-30T11:00:00Z'}),current);}});
 function recoveryHarness(){
  const slots=[],effects=new Map(),cleanup=new Map(),queued=[],handlers={},documentHandlers={},requests=[],bookings=[],timers=[];let index=0,connected=true,reply=()=>Promise.resolve(Response.json({booking:{id:'b',status:'ACCEPTED'}}));

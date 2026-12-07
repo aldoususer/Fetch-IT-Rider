@@ -1,0 +1,91 @@
+[data-service="DELIVERY"] {
+  --rd-service-ink: #8b3611;
+  --rd-service-fill: #fff0e5;
+  --rd-service-line: #e7ad87;
+  --rd-service-action: #ac4316;
+  --rd-service-action-hover: #933711;
+}
+
+[data-service="RIDE"] {
+  --rd-service-ink: #10563a;
+  --rd-service-fill: #e7f4ec;
+  --rd-service-line: #a7d1b8;
+  --rd-service-action: #176545;
+  --rd-service-action-hover: #125138;
+}
+
+.rd-service-badge[data-service] {
+  display: inline-flex;
+  align-items: center;
+  align-self: start;
+  justify-self: start;
+  gap: 5px;
+  width: fit-content;
+  padding: 3px 8px;
+  border: 1px solid var(--rd-service-line);
+  border-radius: 999px;
+  background: var(--rd-service-fill);
+  color: var(--rd-service-ink);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.4;
+  vertical-align: middle;
+}
+
+.rd-service-badge svg { flex-shrink: 0; }
+.rd-service-list { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.rd-card-meta > .rd-service-badge { align-self: center; margin-inline-end: auto; }
+
+.rd [data-service].rd-job-card,
+.rd-alert-item[data-service] {
+  border-inline-start: 3px solid var(--rd-service-action);
+}
+
+.rd-alert-item[data-service].is-unread { background: var(--rd-service-fill); }
+.rd-alert-item[data-service] .rd-service-badge { font-size: 12px; }
+.rd-recent-job .rd-service-list { margin-block-start: 5px; }
+.rd-history-copy .rd-service-badge { margin-block-end: 2px; }
+
+.rd [data-service] .rd-service-action,
+.rd-job-screen[data-service] .rd-service-action {
+  background: var(--rd-service-action);
+  color: #fff;
+}
+
+.rd [data-service] .rd-service-action:not(:disabled):hover,
+.rd-job-screen[data-service] .rd-service-action:not(:disabled):hover {
+  background: var(--rd-service-action-hover);
+  color: #fff;
+}
+
+.rd-job-screen[data-service] { --ring: var(--rd-service-action); }
+
+.rd-job-screen[data-service] .rd-job-screen-heading {
+  border-bottom-color: var(--rd-service-line);
+}
+
+.rd-job-screen-heading [data-slot="dialog-description"].rd-job-heading-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  row-gap: 3px;
+}
+
+.rd-job-screen[data-service] .rd-offer-lead strong,
+.rd-job-screen[data-service] .rd-receipt-heading > strong,
+.rd-job-card[data-service] .rd-card-fare > strong {
+  color: var(--rd-service-ink);
+}
+
+.ra-service-options .ra-choice[data-service].is-selected {
+  background: var(--rd-service-fill);
+  border-color: var(--rd-service-action);
+  box-shadow: 0 0 0 1px var(--rd-service-action);
+}
+
+.ra-service-options .ra-choice[data-service] input {
+  accent-color: var(--rd-service-action);
+}
+
+.ra-service-options .ra-choice[data-service] > strong { padding-inline-end: 25px; }

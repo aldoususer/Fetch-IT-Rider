@@ -51,7 +51,7 @@ export function JobPreview({ job, onAccept, onReleased, acceptanceBlock }: { job
     </div>
     <div className="rd-flow-actions">
       {unavailable && <p role={unavailable===error?'alert':'status'} className={unavailable===error?'text-sm text-destructive':'rd-help'}>{unavailable}</p>}
-      <Button disabled={busy || declining || expired || upcoming || !!acceptanceBlock} onClick={async()=>{
+      <Button className="rd-service-action" disabled={busy || declining || expired || upcoming || !!acceptanceBlock} onClick={async()=>{
         if(pending.current || expired || upcoming || acceptanceBlock)return;pending.current=true;setBusy(true);setError('');
         try { await onAccept(setAcceptPhase); } catch(failure) { setError(failure instanceof Error ? failure.message : 'Couldn’t accept this request. Refresh jobs to check its availability.'); }
         finally {pending.current=false;setBusy(false);}

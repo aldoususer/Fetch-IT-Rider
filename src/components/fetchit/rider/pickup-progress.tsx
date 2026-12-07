@@ -49,7 +49,7 @@ export function PickupProgress({ bookingId, disabled = false, onActionFailure, o
   return <section className="rd-pickup-progress" aria-label="Pickup progress">
     <p role="status" className="rd-help">{arrived ? "Arrived at pickup" : progress?.stage === "HEADING" ? "Customer notified you’re on the way." : loaded && !progress ? "Pickup status changed. Check the booking again." : !progress && !error ? "Checking pickup status…" : ""}</p>
     {progress && !arrived && <div className="rd-action-row">
-      <Button type="button" disabled={busy || disabled} onClick={() => void confirm("ARRIVED")}>{busy ? "Updating pickup…" : "I’ve arrived at pickup"}</Button>
+      <Button type="button" className="rd-service-action" disabled={busy || disabled} onClick={() => void confirm("ARRIVED")}>{busy ? "Updating pickup…" : "I’ve arrived at pickup"}</Button>
       {progress.stage === "ACCEPTED" && <Button type="button" variant="outline" className="rd-heading-action" disabled={busy || disabled} onClick={() => void confirm("HEADING")}>On my way</Button>}
     </div>}
     {error && <div role="alert" className="space-y-2 text-sm"><p>{error}</p><Button type="button" variant="outline" disabled={busy || disabled} onClick={() => void refresh().catch(() => {})}>Refresh pickup progress</Button></div>}

@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { advanceRiderAlerts, readRiderAlertState, mergeRiderInbox, riderAlertIdentity, type AlertSnapshot, type AlertState, type RiderAlert } from '@/lib/rider-alerts';
+import { advanceRiderAlerts, dismissRiderAlerts, readRiderAlertState, mergeRiderInbox, riderAlertIdentity, visibleRiderAlerts, type AlertSnapshot, type AlertState, type RiderAlert } from '@/lib/rider-alerts';
 import { enableRiderPush, disableRiderPush, ensureRiderPush, riderPushState } from '@/lib/rider-push';
 import { useVisiblePoll } from './use-visible-poll';
 import { useToast } from './use-toast';
@@ -53,9 +53,9 @@ export function useRiderAlerts(userId: string) {
     // Re-read to honour another tab's baseline/read state before deduplicating.
     try { const saved = readRiderAlertState(JSON.parse(localStorage.getItem(key) || 'null')); if (saved && (!state.current || Date.parse(saved.checkedAt) >= Date.parse(state.current.checkedAt))) state.current = saved; } catch {}
     const previous = state.current;
-    const result = advanceRiderAlerts(previous, snapshot), server = snapshot.notifications ?? [];
-    const merged = mergeRiderInbox(result.state.items, server), serverKinds = new Set(server.map(riderAlertIdentity));
-    const fresh = [...result.added.filter(item => !serverKinds.has(riderAlertIdentity(item))), ...server.filter(item => previous && !previous.seen.includes(item.id) && !item.read && Date.parse(item.createdAt) >= Date.parse(previous.startedAt))];
+    const result = advanceRiderAlerts(previous, snapshot), server = visibleRiderAlerts(snapshot.notifications ?? [], result.state);
+    const merged = mergeRiderInbox(visibleRiderAlerts(result.state.items, result.state), server), serverKinds = new Set(server.map(riderAlertIdentity));
+    const fresh = [...visibleRiderAlerts(result.added, result.state).filter(item => !serverKinds.has(riderAlertIdentity(item))), ...server.filter(item => previous && !previous.seen.includes(item.id) && !item.read && Date.parse(item.createdAt) >= Date.parse(previous.startedAt))];
     save({ ...result.state, items: merged.items, seen: [...new Set([...result.state.seen, ...server.map(item => item.id)])].slice(-600) });
     if (merged.acknowledge.length) await saveServerRead(merged.acknowledge, signal);
     // Background subscriptions show an OS notification. Keep one alert surface
@@ -74,6 +74,20 @@ export function useRiderAlerts(userId: string) {
     await saveServerRead(ids);
     if (owner.current === userId && state.current) save({ ...state.current, items: state.current.items.map(item => !id || item.id === id ? { ...item, read: true } : item) });
   }
+  async function deleteNotifications(item?: RiderAlert) {
+    if (!state.current) return;
+    let at = state.current.checkedAt;
+    if (!item || item.serverId) {
+      const response = await fetch('/api/rider/notifications', {
+        method: 'DELETE', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(10000),
+        body: JSON.stringify(item ? { id: item.serverId } : { all: true }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || typeof data?.dismissedAt !== 'string' || !Number.isFinite(Date.parse(data.dismissedAt))) throw new Error('Couldn’t delete notifications. Try again.');
+      at = data.dismissedAt;
+    }
+    if (owner.current === userId && state.current) save(dismissRiderAlerts(state.current, item, at));
+  }
   async function enableBrowser() {
     if (settingsLock.current) return; settingsLock.current = true; setSettingsBusy(true);
     try { await enableRiderPush(userId); if (owner.current === userId) setBrowserEnabled(true); }
@@ -84,5 +98,5 @@ export function useRiderAlerts(userId: string) {
     try { await disableRiderPush(); if (owner.current === userId) setBrowserEnabled(false); }
     finally { settingsLock.current = false; setSettingsBusy(false); }
   }
-  return { items, unread: items.filter(item => !item.read).length, markRead, enableBrowser, disableBrowser, browserEnabled, settingsBusy, settingsLoading, connection };
+  return { items, unread: items.filter(item => !item.read).length, markRead, deleteNotifications, enableBrowser, disableBrowser, browserEnabled, settingsBusy, settingsLoading, connection };
 }

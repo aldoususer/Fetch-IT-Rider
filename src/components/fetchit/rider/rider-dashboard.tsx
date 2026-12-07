@@ -68,7 +68,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Badge } from "@/components/ui/badge";
+import { RiderServiceBadge } from "./rider-service";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { useVisiblePoll } from "@/hooks/use-visible-poll";
@@ -319,7 +319,7 @@ export function RiderDashboard() {
     navigation.navigate("dashboard");
   }
 
-  async function openNotification(item: Pick<RiderAlert, 'bookingId'>, restoring = false) {
+  async function openNotification(item: Pick<RiderAlert, 'bookingId'>, restoring = false, beforeOpen?: () => void) {
     if (!restoring && !canLeaveJob()) throw new Error('Your current job is still open.');
     const request = ++navigationRequest.current;
     const response = await fetch('/api/bookings/' + encodeURIComponent(item.bookingId), { cache: 'no-store' });
@@ -333,6 +333,7 @@ export function RiderDashboard() {
     if (request !== navigationRequest.current) return;
     knownJobs.current.set(booking.id, booking);
     if (restoring) { setActiveJob(booking); return; }
+    beforeOpen?.();
     openJob(booking);
   }
   const notificationOpen = useRef(openNotification);
@@ -404,7 +405,7 @@ export function RiderDashboard() {
       <button type="button" onClick={goHome} className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label="Go to dashboard"><FetchItLogo/></button>
       <div className="rd-account">
         <OnlineToggle pending={statusPending} matchingReady={matchingReady} activeJobs={stats?.activeJobs ?? 0} offeredJobs={stats?.offeredJobs ?? 0} onResume={()=>{if(cancellationPaused)toast({title:'New offers temporarily paused',description:pauseReason});else setOnlineSetupOpen(true);}} isOnline={stats ? stats.isOnline : null} disabled={!connected || (!!statsError && !stats?.isOnline)} onToggle={v=>void toggleOnline(v)}/>
-        <RiderNotifications alerts={alerts} onOpen={openNotification}/>
+        <RiderNotifications alerts={alerts} onOpen={(item, beforeOpen) => openNotification(item, false, beforeOpen)}/>
         <ProfileMenu name={user?.name} email={user?.email} roleLabel="Rider" onViewProfile={()=>setProfileOpen(true)} onLogout={()=>void logout()}/>
       </div>
     </div></header>
@@ -424,11 +425,12 @@ export function RiderDashboard() {
       {user && <div hidden={tab !== 'available' && tab !== 'active'}><BrowserLocation key={user.id} userId={user.id} needed={!!stats?.isOnline || !!stats?.trackingRequired} availabilityKnown={!!stats}/></div>}
       <div key={tab} className="rd-page-panel">
         {tab === 'dashboard' && <>
-          <section className="rd-drive-card rd-drive-status-card" aria-label="Next action">
+          <section className="rd-drive-card rd-drive-status-card" aria-label="Next action" data-service={jobs.length === 1 ? jobs[0].type : undefined}>
             <div>
               <h2>{jobs.length || stats?.activeJobs ? 'Active jobs' : stats?.offeredJobs ? 'Matched offer' : paused ? 'Offers paused' : statusPending || !stats ? 'Checking availability…' : stats.isOnline ? 'Online' : 'Offline'}</h2>
+              {jobs.length === 1 && <RiderServiceBadge type={jobs[0].type}/>}
               {jobs[0] ? <p>{nextJobStop(jobs[0]).label} · {compactAddress(nextJobStop(jobs[0]).address)}</p> : paused && <p>{pauseReason}</p>}
-              {jobs[0] || stats?.activeJobs ? <Button onClick={() => jobs.length === 1 ? openJob(jobs[0]) : navigation.navigate('active')}>Resume job <ArrowRight size={17}/></Button>
+              {jobs[0] || stats?.activeJobs ? <Button className="rd-service-action" onClick={() => jobs.length === 1 ? openJob(jobs[0]) : navigation.navigate('active')}>Resume job <ArrowRight size={17}/></Button>
                 : paused && !cancellationPaused ? <Button onClick={() => setOnlineSetupOpen(true)}>Resume receiving jobs</Button>
                 : stats?.isOnline || cancellationPaused ? <Button onClick={() => navigation.navigate('available')}>{stats?.offeredJobs ? 'See matched offer' : 'View job requests'} <ArrowRight size={17}/></Button>
                 : <Button disabled={!stats || !!statsError || !connected} onClick={() => void toggleOnline(true)}>Go online <ArrowRight size={17}/></Button>}
@@ -446,10 +448,10 @@ export function RiderDashboard() {
             {!!stats?.dashboard?.weeklyEarnings?.length && !stats.activeJobs && !jobs.length && <WeeklyEarnings days={stats.dashboard.weeklyEarnings}/>}
             <section aria-labelledby="rider-recent-heading">
               <div className="rd-section-title"><h2 id="rider-recent-heading">Recent job</h2><Button variant="ghost" onClick={() => navigation.navigate('history')}>View history <ArrowRight size={16}/></Button></div>
-              {recent ? <button type="button" className="rd-recent-job" onClick={() => {
+              {recent ? <button type="button" className="rd-recent-job" data-service={recent.type} data-outcome={recent.status} onClick={() => {
                 void openNotification({ bookingId: recent.id }).catch(() => toast({ title: 'Couldn’t open this booking', description: 'Open History to try again.' }));
               }}>
-                <span><strong>{compactAddress(recent.dropoffLabel)}</strong><small>{recent.type === 'RIDE' ? 'Ride' : 'Delivery'} · {recent.refCode}</small></span>
+                <span><strong>{compactAddress(recent.dropoffLabel)}</strong><span className="rd-service-list"><RiderServiceBadge type={recent.type}/><small>{recent.refCode}</small></span></span>
                 <StatusBadge status={recent.status} type={recent.type === 'RIDE' ? 'RIDE' : 'DELIVERY'}/>
               </button>
                 : <p className="rd-preview-empty">{stats?.dashboard ? 'Completed and cancelled jobs appear here.' : 'Checking recent jobs…'}</p>}
@@ -507,9 +509,9 @@ export function RiderDashboard() {
     </nav>
     {onlineSetupOpen && <GoOnlineDialog open onOpenChange={setOnlineSetupOpen} isOnline={!!stats?.isOnline} onGoOffline={()=>toggleOnline(false, undefined, true)} notificationsReady={deviceNotificationsReady} enableNotifications={alerts.enableBrowser} onReady={async fix=>{await toggleOnline(true,fix);void loadStats();}}/>}
     <RiderAccountProfile showReviews open={profileOpen} onOpenChange={setProfileOpen}/>
-    <Dialog open={!!activeJob} onOpenChange={open=>{if(!open)closeJob();}}><DialogContent fullScreenOnMobile className={cn("rd-job-screen", reviewingRequest && "rd-offer-sheet")} showCloseButton={false} onCloseAutoFocus={event=>{event.preventDefault();(lastJobTrigger.current?.isConnected?lastJobTrigger.current:workspaceHeading.current)?.focus({preventScroll:true});}}>
+    <Dialog open={!!activeJob} onOpenChange={open=>{if(!open)closeJob();}}><DialogContent fullScreenOnMobile className={cn("rd-job-screen", reviewingRequest && "rd-offer-sheet")} data-service={activeJob?.type} showCloseButton={false} onCloseAutoFocus={event=>{event.preventDefault();(lastJobTrigger.current?.isConnected?lastJobTrigger.current:workspaceHeading.current)?.focus({preventScroll:true});}}>
       {reviewingRequest && <OfferSheetHandle onDismiss={closeJob}/>}
-      {activeJob && <><div className="rd-job-screen-heading"><Button variant="ghost" onClick={closeJob} aria-label="Back to jobs"><ArrowLeft size={20}/><span>Back</span></Button><DialogHeader><DialogTitle>{isHistoryJob(activeJob)?'Booking summary': ['PENDING','MATCHED'].includes(activeJob.status)?'Review request':'Current job'} <span className="rd-job-reference">· {activeJob.refCode}</span></DialogTitle><DialogDescription>{activeJob.status === 'PENDING' ? 'New request' : activeJob.type==='RIDE' && activeJob.status==='PICKED_UP' ? 'Pickup code verified' : statusLabel(activeJob.status,activeJob.type==='RIDE'?'RIDE':'DELIVERY')}</DialogDescription></DialogHeader></div>
+      {activeJob && <><div className="rd-job-screen-heading"><Button variant="ghost" onClick={closeJob} aria-label="Back to jobs"><ArrowLeft size={20}/><span>Back</span></Button><DialogHeader><DialogTitle>{isHistoryJob(activeJob)?'Booking summary': ['PENDING','MATCHED'].includes(activeJob.status)?'Review request':'Current job'} <span className="rd-job-reference">· {activeJob.refCode}</span></DialogTitle><DialogDescription className="rd-job-heading-meta"><RiderServiceBadge type={activeJob.type}/><span>{activeJob.status === 'PENDING' ? 'New request' : activeJob.type==='RIDE' && activeJob.status==='PICKED_UP' ? 'Pickup code verified' : statusLabel(activeJob.status,activeJob.type==='RIDE'?'RIDE':'DELIVERY')}</span></DialogDescription></DialogHeader></div>
         {isHistoryJob(activeJob)?<JobHistorySummary key={activeJob.id} job={activeJob} offline={!connected} onBack={closeJob} onEarnings={()=>navigation.navigate('earnings',null,true)}/>:['PENDING','MATCHED'].includes(activeJob.status)?<JobPreview key={activeJob.id} job={activeJob} acceptanceBlock={!connected ? "Reconnect to accept this request." : boardConnection.status !== "connected" ? "Checking current job availability. Wait for the connection to recover." : !stats || statsError ? "Check your availability before accepting." : activeJob.status === "PENDING" && (stats.offeredJobs??0)>0 ? "Accept or decline your exclusive offer before choosing another request." : activeJob.status === "PENDING" && stats.activeJobs > 0 ? "Finish your active booking before accepting another request." : undefined} onAccept={onPhase=>accept(activeJob,onPhase)} onReleased={()=>{navigation.navigate(tab,null,true);void refreshBoard();}}/>
           : <ActiveJobFlow key={activeJob.id} job={activeJob} connected={connected} connectionReady={connected && boardConnection.status === "connected"} onDraftChange={dirty=>{detailDirty.current=dirty;}} onUpdated={updated=>{setActiveJob(previous=>previous?mergeRiderJob(previous,{...previous,...updated}):previous);void loadJobs().catch(()=>{});void loadStats();}} onClose={closeJob}/>}</>}
     </DialogContent></Dialog>
@@ -705,8 +707,8 @@ function JobCard({ job, isAvailable, onOpen }: { job: Job; isAvailable: boolean;
   const cash = job.paymentMethod === 'CASH';
   const cashDue = cashDueForBooking(job.totalFare, job.rewardDiscount);
   const separateCash = cash && (cashDue === 0 || Math.round(cashDue * 100) !== Math.round(fare * 100));
-  return <Card className="rd-job-card">
-    <CardHeader><div className="rd-card-meta"><JobTypeBadge type={job.type}/>
+  return <Card className="rd-job-card" data-service={job.type}>
+    <CardHeader><div className="rd-card-meta"><RiderServiceBadge type={job.type}/>
       {job.status==='MATCHED' && <OfferCountdown expiresAt={job.assignmentExpiresAt}/>}
       {!isAvailable && <StatusBadge status={job.status} type={job.type==='RIDE'?'RIDE':'DELIVERY'} label={job.type==='RIDE' && job.status==='PICKED_UP' ? 'Pickup code verified' : undefined}/>}
     </div></CardHeader>
@@ -717,26 +719,9 @@ function JobCard({ job, isAvailable, onOpen }: { job: Job; isAvailable: boolean;
           <div><dt>Next stop · {stop.label}</dt><dd>{compactAddress(stop.address)}</dd></div>}
       </dl>
       {isAvailable && timing.kind !== 'now' && <p className={'rd-timing is-'+timing.kind}><Clock size={15} aria-hidden="true"/>{timing.label}</p>}
-      <Button className="w-full" onClick={onOpen}>{isAvailable?'Review request':'Continue job'}</Button>
+      <Button className="rd-service-action w-full" onClick={onOpen}>{isAvailable?'Review request':'Continue job'}</Button>
     </CardContent>
   </Card>;
-}
-
-function JobTypeBadge({ type }: { type: string }) {
-  const isRide = type === "RIDE";
-  return (
-    <Badge
-      variant="outline"
-      className={cn(
-        "rounded-md px-2 py-0.5 font-medium border",
-        isRide
-          ? "bg-emerald-100 text-emerald-800 border-emerald-200"
-          : "bg-amber-100 text-amber-800 border-amber-200",
-      )}
-    >
-      {isRide ? "Ride" : "Delivery"}
-    </Badge>
-  );
 }
 
 function Stat({
@@ -1057,17 +1042,17 @@ function ActiveJobFlow({
             {manualPickup ? <>
               <Label htmlFor={`pickup-otp-${job.id}`}>Passenger’s 6-digit code</Label>
               <Input ref={pickupInput} id={`pickup-otp-${job.id}`} inputMode="numeric" autoComplete="off" maxLength={6} placeholder="000000" value={pickupOtp} disabled={updating} onChange={event => { setPickupOtp(event.target.value.replace(/\D/g, "").slice(0, 6)); setPickupOtpError(null); }} aria-invalid={!!pickupOtpError} aria-describedby={pickupOtpError ? `pickup-error-${job.id}` : undefined} className="h-12 font-mono text-lg tracking-widest" />
-              <div className="rd-action-row"><Button disabled={!ready || updating || !/^\d{6}$/.test(pickupOtp)} onClick={() => advance('PICKED_UP')}>Verify code</Button><Button type="button" variant="outline" disabled={updating} onClick={() => { setManualPickup(false); setPickupOtpError(null); }}>{pickupArrived ? 'Use QR instead' : 'Back to pickup'}</Button></div>
+              <div className="rd-action-row"><Button className="rd-service-action" disabled={!ready || updating || !/^\d{6}$/.test(pickupOtp)} onClick={() => advance('PICKED_UP')}>Verify code</Button><Button type="button" variant="outline" disabled={updating} onClick={() => { setManualPickup(false); setPickupOtpError(null); }}>{pickupArrived ? 'Use QR instead' : 'Back to pickup'}</Button></div>
             </> : <>
               <PickupQrScanner bookingId={job.id} disabled={!ready || updating} onScan={code => advance('PICKED_UP', code)} />
               <Button type="button" variant="outline" disabled={!ready || updating} onClick={() => { setManualPickup(true); setPickupOtpError(null); }}>Enter 6-digit code</Button>
             </>}
           </section>}
           {!ridePickup && !awaitingPassenger && <div className="rd-action-row">
-          {action.kind === 'payment' ? paymentAction ? <Button type="submit" form={paymentAction.formId} disabled={!ready || updating || paymentAction.disabled}>{paymentAction.label}</Button> : <Button disabled={!ready || updating} onClick={() => setPaymentOpen(true)}>{action.label}</Button>
-            : action.kind === 'proof' ? <Button disabled={!ready || updating || !paymentReady} onClick={()=>setShowProof(true)}><ShieldCheck size={18}/>{action.label}</Button>
-            : action.kind === 'submit-proof' ? <Button type="submit" form={`delivery-proof-${job.id}`} disabled={!ready || !paymentReady || proofState.busy || updating || !proofState.hasSignature || !proofState.hasPhoto}>{proofState.preparing ? 'Preparing photo…' : proofState.busy ? 'Confirming delivery…' : 'Complete delivery'}</Button>
-            : canAdvance && <Button size="lg" onClick={()=>advance(nextStatus!)} disabled={!ready || updating || !!customerConfirmationMessage || (nextStatus === 'DELIVERED' && !paymentReady)}>{updating ? <Loader2 size={18} className="animate-spin"/> : <CheckCircle2 size={18}/>} {nextLabel}</Button>}
+          {action.kind === 'payment' ? paymentAction ? <Button className="rd-service-action" type="submit" form={paymentAction.formId} disabled={!ready || updating || paymentAction.disabled}>{paymentAction.label}</Button> : <Button className="rd-service-action" disabled={!ready || updating} onClick={() => setPaymentOpen(true)}>{action.label}</Button>
+            : action.kind === 'proof' ? <Button className="rd-service-action" disabled={!ready || updating || !paymentReady} onClick={()=>setShowProof(true)}><ShieldCheck size={18}/>{action.label}</Button>
+            : action.kind === 'submit-proof' ? <Button className="rd-service-action" type="submit" form={`delivery-proof-${job.id}`} disabled={!ready || !paymentReady || proofState.busy || updating || !proofState.hasSignature || !proofState.hasPhoto}>{proofState.preparing ? 'Preparing photo…' : proofState.busy ? 'Confirming delivery…' : 'Complete delivery'}</Button>
+            : canAdvance && <Button className="rd-service-action" size="lg" onClick={()=>advance(nextStatus!)} disabled={!ready || updating || !!customerConfirmationMessage || (nextStatus === 'DELIVERED' && !paymentReady)}>{updating ? <Loader2 size={18} className="animate-spin"/> : <CheckCircle2 size={18}/>} {nextLabel}</Button>}
           </div>}
         </div>
       ) : (
@@ -1084,7 +1069,7 @@ function ActiveJobFlow({
         </Card>
       )}
 
-      {isDelivered && <div className="rd-flow-actions"><Button onClick={onClose}>Back to jobs</Button></div>}
+      {isDelivered && <div className="rd-flow-actions"><Button className="rd-service-action" onClick={onClose}>Back to jobs</Button></div>}
       </div>
     </div>
   );

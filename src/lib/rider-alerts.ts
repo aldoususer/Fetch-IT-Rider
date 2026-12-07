@@ -1,7 +1,8 @@
 export type AlertJob = { id: string; refCode: string; type: string; status: string; createdAt: string; updatedAt: string; scheduledAt: string | null };
-export type RiderAlert = { id: string; bookingId: string; refCode: string; title: string; body: string; createdAt: string; read: boolean; history: boolean; kind?: string; serverId?: string };
+export type RiderAlert = { id: string; bookingId: string; refCode: string; type?: string; title: string; body: string; createdAt: string; read: boolean; history: boolean; kind?: string; serverId?: string };
 export type AlertSnapshot = { checkedAt: string; available: AlertJob[]; assigned: AlertJob[]; notifications?: RiderAlert[] };
-export type AlertState = { startedAt: string; checkedAt: string; available: string[]; statuses: Record<string, string>; seen: string[]; items: RiderAlert[] };
+type Dismissals = { clearedThrough?: string; dismissed?: Record<string, string> };
+export type AlertState = Dismissals & { startedAt: string; checkedAt: string; available: string[]; statuses: Record<string, string>; seen: string[]; items: RiderAlert[] };
 export function readRiderAlertState(value: unknown): AlertState | null {
   if (!value || typeof value !== 'object') return null;
   const state = value as AlertState;
@@ -10,14 +11,43 @@ export function readRiderAlertState(value: unknown): AlertState | null {
       !Array.isArray(state.available) || !state.available.every(text) || !Array.isArray(state.seen) || !state.seen.every(text) ||
       !state.statuses || typeof state.statuses !== 'object' || !Object.values(state.statuses).every(text) || !Array.isArray(state.items) ||
       !state.items.every(item => item && [item.id, item.bookingId, item.refCode, item.title, item.body, item.createdAt].every(text) && (item.serverId === undefined || text(item.serverId)) && (item.kind === undefined || text(item.kind)) && Number.isFinite(Date.parse(item.createdAt)) && typeof item.read === 'boolean' && typeof item.history === 'boolean')) return null;
-  return { ...state, available: state.available.slice(-400), seen: state.seen.slice(-600), items: state.items.slice(0, 100) };
+  const clearedThrough = validDate(state.clearedThrough) ? state.clearedThrough : undefined;
+  const dismissed = Object.fromEntries(Object.entries(state.dismissed ?? {}).filter(([key, date]) => text(key) && validDate(date)).slice(-600));
+  return { ...state, clearedThrough, dismissed, available: state.available.slice(-400), seen: state.seen.slice(-600),
+    items: visibleRiderAlerts(state.items, { clearedThrough, dismissed }).slice(0, 100) };
+}
+
+function validDate(value: unknown): value is string {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value));
+}
+
+export function visibleRiderAlerts(items: RiderAlert[], state: Dismissals) {
+  const cleared = Date.parse(state.clearedThrough ?? '');
+  return items.filter(item => {
+    const created = Date.parse(item.createdAt);
+    const sameEvent = Date.parse(state.dismissed?.['event:' + riderAlertIdentity(item)] ?? '');
+    return !state.dismissed?.['id:' + item.id] && !(created <= cleared || created <= sameEvent);
+  });
+}
+
+export function dismissRiderAlerts(state: AlertState, item: RiderAlert | undefined, at: string): AlertState {
+  const next = { ...state };
+  if (item) {
+    const dismissed = { ...next.dismissed, ['id:' + item.id]: at };
+    if (!item.serverId) dismissed['event:' + riderAlertIdentity(item)] = item.createdAt;
+    next.dismissed = Object.fromEntries(Object.entries(dismissed).slice(-600));
+  } else if (!next.clearedThrough || Date.parse(at) > Date.parse(next.clearedThrough)) {
+    next.clearedThrough = at;
+  }
+  next.items = visibleRiderAlerts(next.items, next);
+  return next;
 }
 export function advanceRiderAlerts(previous: AlertState | null, snapshot: AlertSnapshot): { state: AlertState; added: RiderAlert[] } {
   if (previous && Date.parse(snapshot.checkedAt) < Date.parse(previous.checkedAt)) return { state: previous, added: [] };
   const now = Date.parse(snapshot.checkedAt), added: RiderAlert[] = [], seen = new Set(previous?.seen ?? []);
   const add = (job: AlertJob, kind: string, title: string, body: string) => {
     const id = `${job.id}:${kind}`;
-    if (!seen.has(id)) { seen.add(id); added.push({ id, bookingId: job.id, refCode: job.refCode, title, body, createdAt: snapshot.checkedAt, read: false, history: job.status === 'CANCELLED', kind: kind.startsWith('offer:') ? 'offered' : kind }); }
+    if (!seen.has(id)) { seen.add(id); added.push({ id, bookingId: job.id, refCode: job.refCode, type: job.type, title, body, createdAt: snapshot.checkedAt, read: false, history: job.status === 'CANCELLED', kind: kind.startsWith('offer:') ? 'offered' : kind }); }
   };
   if (previous) {
     for (const job of snapshot.available) {
@@ -37,7 +67,8 @@ export function advanceRiderAlerts(previous: AlertState | null, snapshot: AlertS
         add(job, 'cancelled', 'Booking cancelled', 'This booking has ended. Do not continue to pickup.');
     }
   }
-  return { added, state: { startedAt: previous?.startedAt ?? snapshot.checkedAt, checkedAt: snapshot.checkedAt,
+  return { added, state: { clearedThrough: previous?.clearedThrough, dismissed: previous?.dismissed,
+    startedAt: previous?.startedAt ?? snapshot.checkedAt, checkedAt: snapshot.checkedAt,
     available: snapshot.available.map(job => job.id), statuses: Object.fromEntries([...snapshot.available, ...snapshot.assigned].map(job => [job.id, job.status])),
     seen: [...seen].slice(-600), items: [...added, ...(previous?.items ?? [])].slice(0, 100) } };
 }

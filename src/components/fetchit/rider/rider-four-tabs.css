@@ -66,6 +66,39 @@
 .rd-recent-job > span:first-child { min-width: 0; }
 .rd-recent-job strong { display: block; overflow-wrap: anywhere; }
 .rd-recent-job small { color: var(--rd-muted); font-size: 13px; }
+
+.rd [data-outcome="DELIVERED"] {
+  --rd-outcome-stripe: #148044;
+  --rd-outcome-border: #b4d7bd;
+  --rd-outcome-badge: #d6eddd;
+  --rd-outcome-ink: #165638;
+}
+
+.rd [data-outcome="CANCELLED"] {
+  --rd-outcome-stripe: #ca1631;
+  --rd-outcome-border: #eac0c9;
+  --rd-outcome-badge: #f9dce2;
+  --rd-outcome-ink: #8d2538;
+}
+
+.rd :is(.rd-history-row, .rd-recent-job)[data-outcome] {
+  background-color: var(--rd-service-fill, var(--rd-surface));
+  border-color: var(--rd-service-line, var(--rd-border));
+  border-inline-start: 5px solid var(--rd-outcome-stripe, var(--rd-border));
+}
+
+.rd :is(.rd-history-row, .rd-recent-job)[data-outcome] [data-slot="badge"] {
+  background-color: var(--rd-outcome-badge);
+  border-color: var(--rd-outcome-border);
+  color: var(--rd-outcome-ink);
+  font-weight: 700;
+}
+
+@media (hover: hover) {
+  .rd :is(.rd-history-row, .rd-recent-job)[data-outcome][data-service]:hover {
+    background-color: color-mix(in srgb, var(--rd-service-fill) 94%, var(--rd-service-action));
+  }
+}
 .rd-page-panel > .rd-stat { justify-self: start; min-height: 60px; }
 .rd-preview-empty { padding: 20px 16px; border: 1px dashed var(--rd-border); border-radius: 16px; color: var(--rd-muted); font-size: 14px; }
 
@@ -98,7 +131,8 @@
 .rd-pay-help a { display: inline-flex; min-height: 48px; align-items: center; color: var(--primary); text-decoration: underline; }
 .rd-online-earnings { margin-top: 16px; padding-block: 0 8px; }
 
-.rd-dock { position: fixed; z-index: 25; inset: auto 0 0; background: var(--rd-surface); border-top: 1px solid var(--rd-border); padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
+/* Radix keeps the scrollbar's space on the body while an overlay is open. */
+.rd-dock { position: fixed; z-index: 25; inset: auto var(--removed-body-scroll-bar-size, 0px) 0 0; background: var(--rd-surface); border-top: 1px solid var(--rd-border); padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
 .rd-dock-inner { position: relative; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); max-width: 680px; margin-inline: auto; isolation: isolate; }
 .rd-dock-inner::before { position: absolute; z-index: -1; inset: 1px auto 1px 0; width: 25%; border-radius: 12px; background: var(--rd-soft); transform: translateX(var(--rd-dock-shift, 0%)); transition: transform 240ms cubic-bezier(.2,.8,.2,1); content: ""; }
 .rd-dock-inner[data-index="1"] { --rd-dock-shift: 100%; }
@@ -123,14 +157,15 @@
   .rd-job-screen.rd-offer-sheet {
     inset: auto 0 0 !important;
     top: auto !important;
+    width: 100%;
     height: min(83dvh, 680px);
     max-height: 100dvh;
     border-radius: 22px 22px 0 0;
+    translate: none;
     transform: translateY(var(--rd-drag-offset, 0px)) !important;
-    animation: rd-sheet-enter 220ms cubic-bezier(.2,.8,.2,1) both;
     transition: transform 160ms ease-out;
   }
-  .rd-job-screen.rd-offer-sheet[data-dragging] { animation: none; transition: none; }
+  .rd-job-screen.rd-offer-sheet[data-dragging] { transition: none; }
   .rd-offer-grab { display: grid; place-items: center; min-height: 28px; flex-shrink: 0; touch-action: none; cursor: grab; }
   .rd-offer-grab::after { width: 38px; height: 4px; border-radius: 3px; background: #aab7ae; content: ""; }
 }
@@ -142,7 +177,6 @@
   .rd-page-panel { animation: none; }
   .rd-dock-inner::before { transition: none; }
   .rd-dock button:active { transform: none; }
-  .rd-job-screen.rd-offer-sheet { animation: none; transition: none; transform: none !important; }
+  .rd-job-screen.rd-offer-sheet { transition: none; }
 }
 @keyframes rd-panel-enter { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes rd-sheet-enter { from { translate: 0 22px; opacity: .7; } to { translate: 0 0; opacity: 1; } }

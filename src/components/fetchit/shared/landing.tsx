@@ -1,380 +1,148 @@
 "use client";
 
-// Landing page — the public storefront for the Fetch-It RIDER app.
-// Hero, features grid, a rider CTA card, demo callouts, and a footer.
-// Customers are not part of this app — they use the separate Fetch-It
-// Customer app to book deliveries.
-
-import { useEffect, useState } from "react";
-import {
-  Bike,
-  MapPin,
-  ShieldCheck,
-  Navigation,
-  PenTool,
-  Cpu,
-  Wallet,
-  Clock,
-  Star,
-  ArrowRight,
-  Smartphone,
-  Play,
-  Truck,
-} from "lucide-react";
+import { useState } from "react";
+import Image from "next/image";
+import { ArrowRight, CheckCircle2, Navigation, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { FetchItLogo } from "./logo";
-import { useAppStore, type Role } from "@/lib/store";
+import { useAppStore } from "@/lib/store";
+import { RiderServiceBadge } from "../rider/rider-service";
+import styles from "./rider-landing.module.css";
 
-const FEATURES = [
-  {
-    icon: Cpu,
-    title: "Jobs for your vehicle",
-    desc: "See available and scheduled requests matching your vehicle and approved services. Review the route before accepting.",
-  },
-  {
-    icon: Navigation,
-    title: "Clear pickup and drop-off directions",
-    desc: "Review the street map, then open directions to the stop you need next.",
-  },
-  {
-    icon: PenTool,
-    title: "Recipient confirmation",
-    desc: "Collect the recipient’s signature and a drop-off photo after payment is confirmed.",
-  },
-  {
-    icon: Wallet,
-    title: "Completed Fare Summary",
-    desc: "See the recorded fares for your completed jobs at a glance.",
-  },
-  {
-    icon: MapPin,
-    title: "Vehicle-Matched Job Board",
-    desc: "Get nearby offers for your approved vehicle and services, or choose from open requests.",
-  },
-  {
-    icon: ShieldCheck,
-    title: "Ride Pickup OTP",
-    desc: "Verify the passenger's pickup code before marking them on board.",
-  },
+const features = [
+  { icon: Navigation, title: "Review the route", description: "See both stops before accepting. Open directions to your next stop during the job." },
+  { icon: CheckCircle2, title: "Confirm the handoff", description: "Verify passenger pickups with a code, or capture a signature and photo for deliveries." },
+  { icon: Wallet, title: "Track your earnings", description: "See completed jobs, cash earnings, and payments to Fetch-It." },
 ];
 
-const STEPS = [
-  { n: "01", t: "Complete your rider application", d: "Create your account, choose Motorcycle, Tricycle or Car, and upload your checklist. Save and return whenever you need." },
-  { n: "02", t: "Get approved & go online", d: "Complete document review, orientation and assessment. Go online once your selected services are activated." },
-  { n: "03", t: "Claim & pick up", d: "Accept a job, navigate to pickup, and verify the ride OTP or collect the cargo." },
-  { n: "04", t: "Complete the job", d: "Complete the ride at drop-off or capture a recipient signature and drop-off photo, then review the recorded fare." },
+const steps = [
+  { title: "Apply as a rider", description: "Choose your vehicle and services, then upload the required documents. You can save your application and return later." },
+  { title: "Get approved", description: "Complete document review, orientation, and assessment for your selected services." },
+  { title: "Go online", description: "Share your location and enable notifications to receive nearby offers for your approved services." },
 ];
 
 export function LandingView() {
   const demoEnabled = process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_ENABLE_DEMO_SEED === "true";
-  const setView = useAppStore((s) => s.setView);
-  const setPendingRole = useAppStore((s) => s.setPendingRole);
-  const [seeded, setSeeded] = useState(false);
+  const setView = useAppStore((state) => state.setView);
+  const setPendingRole = useAppStore((state) => state.setPendingRole);
+  const [startingDemo, setStartingDemo] = useState(false);
+  const [demoError, setDemoError] = useState("");
 
-  // Pre-seed demo accounts once so the "Try demo" button works instantly.
-  useEffect(() => {
-    if (!demoEnabled) return;
-    fetch("/api/auth/seed", { method: "POST" })
-      .then((res) => setSeeded(res.ok))
-      .catch(() => setSeeded(false));
-  }, [demoEnabled]);
-
-  function pickRole(role: Role, view: "login" | "signup") {
-    setPendingRole(role);
+  function openAccount(view: "login" | "signup") {
+    setPendingRole("RIDER");
     setView(view);
   }
 
-  async function tryDemo(role: Role) {
-    const email = "rider@fetchit.app";
-    setPendingRole(role);
-    const res = await fetch("/api/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password: "demo1234", role }),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      alert(err.error || "Demo login failed. Please try signing up first.");
-      return;
+  async function tryDemo() {
+    setStartingDemo(true);
+    setDemoError("");
+    try {
+      const seed = await fetch("/api/auth/seed", { method: "POST" });
+      if (!seed.ok) throw new Error();
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "rider@fetchit.app", password: "demo1234", role: "RIDER" }),
+      });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      setPendingRole("RIDER");
+      useAppStore.getState().setUser(data.user);
+    } catch {
+      setDemoError("Couldn’t open the demo. Try again or sign in with your rider account.");
+    } finally {
+      setStartingDemo(false);
     }
-    const data = await res.json();
-    useAppStore.getState().setUser(data.user);
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
-      {/* Top nav */}
-      <header className="sticky top-0 z-40 w-full border-b bg-background/80 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <FetchItLogo />
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-muted-foreground">
-            <a href="#features" className="hover:text-foreground transition">Features</a>
-            <a href="#how-it-works" className="hover:text-foreground transition">How it works</a>
-          </nav>
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="sm" onClick={() => pickRole("RIDER", "login")}>
-              Sign in
-            </Button>
-            <Button size="sm" onClick={() => pickRole("RIDER", "signup")}>
-              Apply as a rider
-            </Button>
-          </div>
-        </div>
+    <div id="rider-top" className={styles.page}>
+      <header className={`${styles.container} ${styles.header}`}>
+        <RiderWordmark />
+        <nav className={styles.navigation} aria-label="Main navigation">
+          <a href="#features">Features</a>
+          <a href="#how-it-works">How it works</a>
+        </nav>
+        <Button type="button" variant="outline" className={styles.signIn} onClick={() => openAccount("login")}>Sign in</Button>
       </header>
-
-      {/* Hero */}
-      <section className="relative overflow-hidden border-b">
-        <div className="absolute inset-0 bg-grid opacity-50" />
-        <div className="absolute inset-0 bg-gradient-to-b from-transparent via-background/60 to-background" />
-        <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-16 sm:py-24">
-          <div className="grid lg:grid-cols-2 gap-10 items-center">
-            <div className="space-y-6">
-              <Badge variant="secondary" className="rounded-full px-3 py-1 text-xs">
-                <span className="inline-flex items-center gap-1.5">
-                  <Smartphone className="h-3.5 w-3.5" />
-                  Delivery and passenger jobs, in one place
-                </span>
-              </Badge>
-              <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight leading-[1.05]">
-                Drive. Deliver.
-                <br />
-                <span className="text-primary">Get paid.</span>
-              </h1>
-              <p className="text-lg text-muted-foreground max-w-xl">
-                Choose jobs for your approved vehicle and services. Review
-                pickup and drop-off locations, navigate to your next stop,
-                and complete each trip with clear payment updates.
-              </p>
-              <div className="flex flex-wrap gap-3">
-                <Button size="lg" onClick={() => pickRole("RIDER", "signup")}>
-                  Apply as a rider <ArrowRight className="h-4 w-4" />
-                </Button>
-                <Button size="lg" variant="outline" onClick={() => pickRole("RIDER", "login")}>
-                  Sign in
-                </Button>
-              </div>
-              <div className="flex flex-wrap items-center gap-4 text-sm text-muted-foreground pt-2">
-                <div className="flex items-center gap-1.5">
-                  <Star className="h-4 w-4 text-amber-500 fill-amber-500" />
-                  <span>Review routes before accepting</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <Clock className="h-4 w-4 text-primary" />
-                  <span>Jobs for your approved services</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                  <span>Clear cash payment confirmations</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Hero card with mock map */}
-            <HeroCard />
+      <main>
+      <div className={styles.firstScreen}>
+        <section className={`${styles.container} ${styles.hero}`} aria-labelledby="rider-landing-title">
+          <div className={styles.copy}>
+            <p className={styles.coverage}>For riders in Pangasinan</p>
+            <h1 id="rider-landing-title">Fetch<span>-It</span> Rider</h1>
+            <p className={styles.tagline}>Drive. Deliver. Get paid.</p>
+            <p className={styles.intro}>See pickup, drop-off, and fare before you accept a job.</p>
+            <div className={`rd-service-list ${styles.services}`}><RiderServiceBadge type="DELIVERY"/><RiderServiceBadge type="RIDE" plural/></div>
+            <Button type="button" className={styles.apply} onClick={() => openAccount("signup")}>
+              Apply as a rider <ArrowRight size={18} aria-hidden="true" />
+            </Button>
           </div>
-        </div>
-      </section>
+          <Image
+            className={styles.courier}
+            src="/rider-landing-courier.webp"
+            alt="Illustration of a motorcycle courier following a route on a phone map"
+            width={1200}
+            height={1003}
+            loading="eager"
+            fetchPriority="high"
+            unoptimized
+          />
+        </section>
+      </div>
 
-      {/* Rider CTA */}
-      <section id="personas" className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-16 w-full">
-        <div className="text-center mb-10 max-w-2xl mx-auto">
-          <h2 className="text-3xl font-bold tracking-tight">Everything you need to earn</h2>
-          <p className="text-muted-foreground mt-3">
-            One app for the whole job: claim deliveries, navigate, capture proof, and review your completed fares.
-          </p>
-        </div>
-        <div className="max-w-2xl mx-auto">
-          <Card className="border-2 hover:border-primary/40 transition shadow-sm">
-            <CardHeader>
-              <div className="flex items-start justify-between">
-                <div>
-                  <CardTitle className="text-2xl">I'm a Rider</CardTitle>
-                  <CardDescription className="mt-1 text-base">
-                    Get matched and earn on every delivery.
-                  </CardDescription>
-                </div>
-                <div className="grid place-items-center h-12 w-12 rounded-xl bg-primary/10 text-primary">
-                  <Bike className="h-6 w-6" />
-                </div>
+      <div className={styles.container}>
+        <section id="features" className={styles.section} aria-labelledby="rider-landing-features">
+          <h2 id="rider-landing-features">From pickup to payday</h2>
+          <div className={styles.featureGrid}>
+            {features.map(({ icon: Icon, title, description }) => (
+              <div key={title} className={styles.feature}>
+                <span className={styles.featureIcon}><Icon size={22} aria-hidden="true" /></span>
+                <h3>{title}</h3>
+                <p>{description}</p>
               </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <ul className="space-y-2 text-sm">
-                {[
-                  "Review jobs for your vehicle",
-                  "Navigate to pickup and drop-off",
-                  "Confirm delivery with a signature and photo",
-                ].map((b) => (
-                  <li key={b} className="flex items-start gap-2">
-                    <span className="mt-1 h-1.5 w-1.5 rounded-full bg-primary shrink-0" />
-                    <span className="text-foreground/80">{b}</span>
-                  </li>
-                ))}
-              </ul>
-              {demoEnabled && <Button
-                variant="ghost"
-                size="sm"
-                className="w-full text-muted-foreground"
-                disabled={!seeded}
-                onClick={() => tryDemo("RIDER")}
-              >
-                <Play className="h-3.5 w-3.5" />
-                {seeded ? "Try the demo rider account" : "Preparing demo…"}
-              </Button>}
-            </CardContent>
-          </Card>
-        </div>
-      </section>
-
-      {/* Features grid */}
-      <section id="features" className="bg-muted/40 border-y w-full">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-16">
-          <div className="text-center mb-10 max-w-2xl mx-auto">
-            <h2 className="text-3xl font-bold tracking-tight">Built for drivers on the road</h2>
-            <p className="text-muted-foreground mt-3">
-              The tools you need from accepting a job to recording the completed fare.
-            </p>
-          </div>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {FEATURES.map((f) => (
-              <Card key={f.title} className="border bg-card hover:shadow-md transition">
-                <CardHeader>
-                  <div className="grid place-items-center h-11 w-11 rounded-lg bg-primary/10 text-primary mb-2">
-                    <f.icon className="h-5 w-5" />
-                  </div>
-                  <CardTitle className="text-lg">{f.title}</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-sm text-muted-foreground">{f.desc}</p>
-                </CardContent>
-              </Card>
             ))}
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* How it works */}
-      <section id="how-it-works" className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-16 w-full">
-        <div className="text-center mb-10 max-w-2xl mx-auto">
-          <h2 className="text-3xl font-bold tracking-tight">From application to your first completed job</h2>
-        </div>
-        <div className="grid md:grid-cols-4 gap-5">
-          {STEPS.map((s) => (
-            <Card key={s.n} className="border bg-card">
-              <CardHeader>
-                <div className="text-3xl font-bold text-primary/40">{s.n}</div>
-                <CardTitle className="text-base mt-2">{s.t}</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-sm text-muted-foreground">{s.d}</p>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      </section>
+        <section id="how-it-works" className={`${styles.section} ${styles.stepsSection}`} aria-labelledby="rider-landing-steps">
+          <h2 id="rider-landing-steps">How to get started</h2>
+          <ol className={styles.steps}>
+            {steps.map(({ title, description }, index) => (
+              <li key={title}>
+                <span className={styles.stepNumber} aria-hidden="true">{index + 1}</span>
+                <div><h3>{title}</h3><p>{description}</p></div>
+              </li>
+            ))}
+          </ol>
+          <div className={styles.bottomActions}>
+            <Button type="button" className={styles.apply} onClick={() => openAccount("signup")}>
+              Apply as a rider <ArrowRight size={18} aria-hidden="true" />
+            </Button>
+            {demoEnabled && <Button type="button" variant="outline" className={styles.signIn} onClick={tryDemo} disabled={startingDemo}>
+              {startingDemo ? "Opening demo…" : "Try the demo rider account"}
+            </Button>}
+          </div>
+          {demoError && <p role="alert" className={styles.demoError}>{demoError}</p>}
+        </section>
+      </div>
+      </main>
 
-      {/* Footer */}
-      <footer className="mt-auto border-t bg-card">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10 flex flex-col sm:flex-row justify-between gap-6 items-start sm:items-center">
-          <div className="space-y-2">
-            <FetchItLogo />
-            <p className="text-sm text-muted-foreground max-w-md">
-              Fetch-It Rider — your workspace for delivery and passenger jobs.
-              Find your next job, follow the route, and keep track of completed trips.
-            </p>
-          </div>
-          <div className="text-sm text-muted-foreground space-y-1">
-            <p>© {new Date().getFullYear()} Fetch-It. All rights reserved.</p>
-            <p>Delivery and passenger services · Made for riders.</p>
-          </div>
+      <footer className={styles.footer}>
+        <div className={styles.container}>
+          <RiderWordmark />
+          <a className={styles.artCredit} href="https://storyset.com/illustration/delivery/amico">Delivery illustration by Storyset</a>
+          <p>© {new Date().getFullYear()} Fetch-It</p>
         </div>
       </footer>
     </div>
   );
 }
 
-// Hero side panel — stylized map mock with a job in transit.
-function HeroCard() {
+function RiderWordmark() {
   return (
-    <div className="relative">
-      <Card className="relative overflow-hidden border-2 shadow-xl">
-        <div className="aspect-[4/3] sm:aspect-[5/4] bg-gradient-to-br from-amber-50 via-orange-50 to-amber-100 dark:from-amber-950/30 dark:via-orange-950/30 dark:to-amber-900/30">
-          {/* mock map */}
-          <svg
-            viewBox="0 0 400 320"
-            className="absolute inset-0 h-full w-full"
-            preserveAspectRatio="xMidYMid slice"
-          >
-            <defs>
-              <pattern id="streets" width="40" height="40" patternUnits="userSpaceOnUse">
-                <path d="M 40 0 L 0 0 0 40" fill="none" stroke="rgba(0,0,0,0.06)" strokeWidth="1.2" />
-              </pattern>
-            </defs>
-            <rect width="400" height="320" fill="url(#streets)" />
-            {/* route */}
-            <path
-              d="M 60 260 Q 130 230 180 180 T 340 60"
-              fill="none"
-              stroke="var(--primary)"
-              strokeWidth="3.5"
-              strokeLinecap="round"
-              strokeDasharray="8 8"
-              className="animate-route-dash"
-              opacity="0.9"
-            />
-            {/* pickup */}
-            <g transform="translate(60, 260)">
-              <circle r="10" fill="var(--primary)" opacity="0.2" />
-              <circle r="6" fill="var(--primary)" />
-              <text y="-14" textAnchor="middle" fontSize="11" fill="#1f2937" fontWeight="700">Pickup</text>
-            </g>
-            {/* dropoff */}
-            <g transform="translate(340, 60)">
-              <circle r="10" fill="#059669" opacity="0.2" />
-              <circle r="6" fill="#059669" />
-              <text y="-14" textAnchor="middle" fontSize="11" fill="#065f46" fontWeight="700">Drop-off</text>
-            </g>
-            {/* rider */}
-            <g transform="translate(190, 170)">
-              <circle r="14" fill="var(--primary)" opacity="0.18" className="animate-fit-pulse" />
-              <circle r="9" fill="var(--primary)" />
-              <path d="M -3 -1 L 0 -4 L 3 -1 L 1 -1 L 1 3 L -1 3 L -1 -1 Z" fill="white" />
-            </g>
-          </svg>
-
-          {/* live chip */}
-          <div className="absolute top-3 left-3 bg-card/95 backdrop-blur rounded-full px-2.5 py-1 text-xs font-medium border shadow-sm flex items-center gap-1.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-fit-pulse" />
-            Online · Job FIT-2099
-          </div>
-
-          {/* job card */}
-          <div className="absolute bottom-3 left-3 right-3 bg-card/95 backdrop-blur rounded-xl p-3 border shadow-sm flex items-center gap-3">
-            <div className="h-10 w-10 rounded-full bg-primary/15 grid place-items-center text-primary">
-              <Truck className="h-5 w-5" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-semibold truncate">Closed Van · FIT-2099</p>
-              <p className="text-xs text-muted-foreground truncate">Transport fare ₱48.20 · 8.4 km · ★ 4.9</p>
-            </div>
-            <Badge variant="outline" className="text-emerald-700 border-emerald-300 bg-emerald-50 text-xs">
-              In transit
-            </Badge>
-          </div>
-        </div>
-      </Card>
-      <div
-        className="absolute -bottom-3 -right-3 -z-10 w-32 h-32 rounded-full blur-2xl bg-primary/30"
-        aria-hidden
-      />
-    </div>
+    <a className={styles.wordmark} href="#rider-top" aria-label="Fetch-It Rider home">
+      <Image src="/rider-icon-192.png" alt="" width={38} height={38} unoptimized />
+      <span>Fetch<span className={styles.brandAccent}>-It</span> <span className={styles.riderLabel}>Rider</span></span>
+    </a>
   );
 }

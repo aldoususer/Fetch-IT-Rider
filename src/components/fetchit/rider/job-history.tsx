@@ -1,18 +1,20 @@
 "use client";
 import { useState } from 'react';
 import { riderEarningsForBooking } from '@/lib/fare-policy';
-import { ArrowUpRight, ChevronDown, MapPin } from 'lucide-react';
+import { statusLabel } from '@/lib/constants';
+import { ArrowUpRight, ChevronDown } from 'lucide-react';
 import { formatJobTime, historyJobTime, type RiderJob } from '@/lib/rider-workspace';
 import { PaymentCard } from '../shared/payment-card';
 import { StatusBadge } from '../shared/status-badge';
 import { JobRouteMap } from './job-route-map';
+import { RiderServiceBadge } from './rider-service';
 import { Button } from '@/components/ui/button';
 
 export function JobHistoryRow({ job, onOpen }: { job: RiderJob; onOpen: () => void }) {
   const time = historyJobTime(job);
-  return <button className="rd-history-row" onClick={onOpen} aria-label={`View booking summary ${job.refCode}`}>
-    <span className="rd-history-icon"><MapPin size={20} aria-hidden="true"/></span>
-    <span className="rd-history-copy"><strong>{job.dropoffLabel}</strong><span className="rd-history-meta"><StatusBadge status={job.status} type={job.type === 'RIDE' ? 'RIDE' : 'DELIVERY'}/><span>{time.label === 'Booked' ? 'Booked ' : ''}{formatJobTime(time.value)} · PH time</span></span></span>
+  const type = job.type === 'RIDE' ? 'RIDE' : 'DELIVERY';
+  return <button className="rd-history-row" data-service={type} data-outcome={job.status} onClick={onOpen} aria-label={`View booking summary ${job.refCode}, ${type === 'RIDE' ? 'passenger ride' : 'delivery'}, ${statusLabel(job.status, type)}`}>
+    <span className="rd-history-copy"><RiderServiceBadge type={type}/><strong>{job.dropoffLabel}</strong><span className="rd-history-meta"><StatusBadge status={job.status} type={type}/><span>{time.label === 'Booked' ? 'Booked ' : ''}{formatJobTime(time.value)} · PH time</span></span></span>
     <span className="rd-history-fare">{job.status === 'CANCELLED' && <small>Quoted</small>}₱{riderEarningsForBooking(job).toFixed(2)}<ArrowUpRight size={16} aria-hidden="true"/></span>
   </button>;
 }
