@@ -1,4 +1,7 @@
+import type { Coords, DoneCallback, TileEvent } from 'leaflet';
 import type { RoadRoute, RoutePoint } from './road-routing';
+
+export const STOP_TRAFFIC_RADIUS_KM = 5;
 type Point = RoutePoint;
 type GoogleMap = { fitBounds(bounds: unknown, padding?: number): void; getZoom(): number | undefined; setZoom(zoom: number): void; panTo(point: Point): void };
 type GoogleMarker = { setPosition(point: Point): void; setMap(map: GoogleMap | null): void };
@@ -68,10 +71,11 @@ export function googleRiderMap(host: HTMLElement, sdk: GoogleSDK, pickup: Point,
     },
   };
 }
-export function standardRiderMap(host: HTMLElement, L: typeof import('leaflet'), pickup: Point, dropoff: Point, onError: () => void): RiderMap {
+export function standardRiderMap(host: HTMLElement, L: typeof import('leaflet'), pickup: Point, dropoff: Point, onError: () => void, onTrafficError?: () => void): RiderMap {
   const map = L.map(host, { scrollWheelZoom: false, zoomControl: false });
+  const stops = [pickup, dropoff];
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).on('tileerror', onError).addTo(map);
-  [pickup, dropoff].forEach((point, i) => {
+  stops.forEach((point, i) => {
     const icon = L.divIcon({ className: '', html: `<span style="display:block;margin:9px;width:30px;height:30px;border:3px solid white;border-radius:50%;background:${i ? '#e11d48' : '#059669'};color:white;text-align:center;line-height:24px;font-weight:bold">${i ? 'D' : 'P'}</span>`, iconSize: [48, 48], iconAnchor: [24, 24] });
     L.marker([point.lat, point.lng], { icon, title: i ? 'Drop-off' : 'Pickup' }).addTo(map);
   });
@@ -80,6 +84,45 @@ export function standardRiderMap(host: HTMLElement, L: typeof import('leaflet'),
   let alternateLine: import('leaflet').Polyline | undefined, alternatePoints: [number, number][] = [];
   let compare: (() => void) | undefined;
   let rider: import('leaflet').CircleMarker | undefined;
+  let trafficLayer: import('leaflet').TileLayer | undefined;
+  let refreshTraffic: ReturnType<typeof setInterval> | undefined;
+  let trafficVisible = false;
+  let tileLoaded = false, tileFailed = false;
+  class StopTrafficLayer extends L.TileLayer {
+    protected override createTile(coords: Coords, done: DoneCallback) {
+      const size = this.getTileSize();
+      const circles = stops.map(stop => {
+        const center = map.project(stop, coords.z);
+        const metersPerPixel = map.distance(stop, map.unproject(center.add([1, 0]), coords.z));
+        return { x: center.x - coords.x * size.x, y: center.y - coords.y * size.y, radius: STOP_TRAFFIC_RADIUS_KM * 1000 / metersPerPixel };
+      }).filter(({ x, y, radius }) => {
+        const dx = Math.max(0, -x, x - size.x);
+        const dy = Math.max(0, -y, y - size.y);
+        return Math.hypot(dx, dy) < radius;
+      });
+
+      if (!circles.length) {
+        const placeholder = document.createElement('div');
+        queueMicrotask(() => done(undefined, placeholder));
+        return placeholder;
+      }
+
+      // A tile can contain both stops. Same-direction paths keep the overlap visible.
+      const mask = circles.map(({ x, y, radius }) =>
+        `M ${x - radius} ${y} a ${radius} ${radius} 0 1 0 ${2 * radius} 0 a ${radius} ${radius} 0 1 0 ${-2 * radius} 0 Z`,
+      ).join(' ');
+      const tile = super.createTile(coords, done);
+      tile.style.clipPath = `path("${mask}")`;
+      return tile;
+    }
+  }
+  const routeStyle = () => ({ color: trafficVisible || alternatePoints.length ? '#2563eb' : '#b94717', opacity: trafficVisible ? .8 : .95 });
+  function removeTraffic() {
+    clearInterval(refreshTraffic);
+    refreshTraffic = undefined;
+    trafficVisible = false;
+    trafficLayer?.remove();
+  }
   const fit = () => { map.invalidateSize(); map.fitBounds(L.latLngBounds([...points, ...alternatePoints]), { padding: [38, 38], maxZoom: 16 }); };
   fit();
   return {
@@ -90,10 +133,36 @@ export function standardRiderMap(host: HTMLElement, L: typeof import('leaflet'),
       if (alternatePoints.length && !alternateLine)
         alternateLine = L.polyline([], { color: '#eab308', weight: 8, bubblingMouseEvents: false }).on('click', () => compare?.()).addTo(map);
       alternateLine?.setLatLngs(alternatePoints);
-      line.setLatLngs(value ? points : []).setStyle({ color: alternatePoints.length ? '#2563eb' : '#b94717' }).bringToFront();
+      line.setLatLngs(value ? points : []).setStyle(routeStyle()).bringToFront();
       fit();
     },
     rider(point) { if (!point) { rider?.remove(); rider = undefined; } else if (rider) rider.setLatLng([point.lat, point.lng]); else rider = L.circleMarker([point.lat, point.lng], { radius: 8, color: '#fff', weight: 3, fillColor: '#2563eb', fillOpacity: 1 }).addTo(map); },
-    resize: fit, zoom(change) { map.setZoom(Math.max(3, Math.min(19, map.getZoom() + change))); }, center(point) { map.panTo([point.lat, point.lng]); }, traffic() { return false; }, destroy() { map.remove(); host.replaceChildren(); },
+    resize: fit,
+    zoom(change) { map.setZoom(Math.max(3, Math.min(19, map.getZoom() + change))); },
+    center(point) { map.panTo([point.lat, point.lng]); },
+    traffic(enabled) {
+      if (!onTrafficError) return false;
+      if (enabled === trafficVisible) return true;
+      if (enabled) {
+        if (!trafficLayer) {
+          const pane = map.createPane('tomtomTraffic');
+          pane.style.zIndex = '350';
+          trafficLayer = new StopTrafficLayer('/api/rider/traffic-tile?z={z}&x={x}&y={y}', {
+            pane: 'tomtomTraffic', minZoom: 3, maxZoom: 19, className: 'rider-traffic-tiles',
+            attribution: '<a href="https://www.tomtom.com/products/traffic-apis/" target="_blank" rel="noreferrer">© TomTom</a>',
+          })
+            .on('loading', () => { tileLoaded = false; tileFailed = false; })
+            .on('tileload', ({ tile }: TileEvent) => { if (tile.tagName === 'IMG') tileLoaded = true; })
+            .on('tileerror', () => { tileFailed = true; })
+            .on('load', () => { if (trafficVisible && !tileLoaded && tileFailed) onTrafficError(); });
+        }
+        trafficVisible = true;
+        trafficLayer.addTo(map);
+        refreshTraffic = setInterval(() => { if (!document.hidden) trafficLayer?.redraw(); }, 60_000);
+      } else removeTraffic();
+      line.setStyle(routeStyle());
+      return true;
+    },
+    destroy() { removeTraffic(); map.remove(); host.replaceChildren(); },
   };
 }

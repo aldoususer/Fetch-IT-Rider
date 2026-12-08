@@ -4,6 +4,7 @@ import { RoadDirections } from './road-directions';
 import { validRoutePoint, type RoadRoute, type RoutePoint } from '@/lib/road-routing';
 import { useAppStore } from '@/lib/store';
 import { useRiderJobMap } from '@/hooks/use-rider-job-map';
+import { STOP_TRAFFIC_RADIUS_KM } from '@/lib/rider-map-renderer';
 import { Button } from '@/components/ui/button';
 import { ChevronDown, LocateFixed, Maximize2, Minimize2 } from 'lucide-react';
 
@@ -32,27 +33,38 @@ export function JobRouteMap({ pickup, dropoff, navigation = 'pickup', bookingId,
   const fresh = fix && validRoutePoint(fix) && Number.isFinite(fix.accuracy) && fix.accuracy >= 0 && fix.accuracy <= 75 && clock - fix.at <= 30000 && fix.at - clock <= 5000 ? fix : null;
   const valid = validRoutePoint(pickup) && validRoutePoint(dropoff);
   const activeRoute = road?.leg === navigation ? road.route : null;
-  const canLoadRoute = !!bookingId && routingAvailable && navigation !== 'none' && ['ACCEPTED', 'PICKED_UP', 'IN_TRANSIT'].includes(stage);
+  const activeJob = !!bookingId && navigation !== 'none' && ['ACCEPTED', 'PICKED_UP', 'IN_TRANSIT'].includes(stage);
+  const canLoadRoute = activeJob && routingAvailable;
   const activeAlternative = canLoadRoute && road?.leg === navigation ? road.alternative : null;
   const current = layout === 'current';
-  const map = useRiderJobMap(container, pickup, dropoff, canLoadRoute ? activeRoute : null, fresh, valid, activeAlternative, activeAlternative ? road?.onCompare : undefined, !current);
+  const map = useRiderJobMap(container, pickup, dropoff, canLoadRoute ? activeRoute : null, fresh, valid, activeAlternative, activeAlternative ? road?.onCompare : undefined, !current, activeJob);
   const mapLoaded = map.state === 'google' || map.state === 'standard';
+  const tomTomTraffic = map.state === 'standard' && map.trafficProvider === 'tomtom';
+  const canShowTraffic = tomTomTraffic ? activeJob : map.state === 'google' && canLoadRoute && !!activeRoute;
   const routeControls = <>
       {activeAlternative && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
         <span className="inline-flex items-center gap-2"><span className="h-1 w-5 rounded-full bg-blue-600" aria-hidden="true"/>Current route</span>
         <span className="inline-flex items-center gap-2"><span className="h-1 w-5 rounded-full bg-yellow-500" aria-hidden="true"/>Alternate route</span>
       </div>}
-      {canLoadRoute && activeRoute && map.state === 'google' && map.traffic === 'on' && <details className="rd-details"><summary>Traffic information</summary><div className="space-y-2 text-sm text-muted-foreground"><p>Google traffic: green · no delays reported, orange · slower, red · delays.</p><p>An uncoloured road has no traffic status shown here. Its conditions may be unknown. Fetch-It estimates travel time separately.</p></div></details>}
-      {canLoadRoute && activeRoute && map.state === 'google' && map.traffic === 'unavailable' && <p className="text-xs text-muted-foreground" role="status">Traffic display could not load. Try Show traffic again. Your map and directions remain available.</p>}
+      {canShowTraffic && map.traffic === 'on' && <details className="rd-details"><summary>Traffic information</summary><div className="space-y-2 text-sm text-muted-foreground">
+        {tomTomTraffic && <p>Live traffic is shown within about {STOP_TRAFFIC_RADIUS_KM} km of each stop.</p>}
+        <p>{tomTomTraffic ? 'TomTom traffic: green · near normal speed, yellow · slower, red · heavy delays.' : 'Google traffic: green · no delays reported, orange · slower, red · delays.'}</p><p>An uncoloured road has no traffic status shown here. Its conditions may be unknown. Fetch-It estimates travel time separately.</p></div></details>}
+      {canShowTraffic && map.traffic === 'unavailable' && <p className="text-xs text-muted-foreground" role="status">Traffic display could not load. Try Show traffic again. Your map and directions remain available.</p>}
       {canLoadRoute && <RoadDirections key={`${bookingId}:${navigation}`} bookingId={bookingId!} stage={stage} vehicleClass={vehicleClass} onRoute={onRoute} autoLoad={current} onSummary={current ? onSummary : undefined} />}
-      {canLoadRoute && activeRoute && <p className="text-xs text-muted-foreground">Route data © <a className="underline" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> via openrouteservice.</p>}
+      {canLoadRoute && activeRoute && <p className="text-xs text-muted-foreground">Route data © <a className="underline" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>.</p>}
   </>;
-  const trafficButton = canLoadRoute && activeRoute && map.state === 'google' && <Button className="min-h-12 min-w-12" variant={map.traffic === 'on' ? 'secondary' : 'ghost'} aria-pressed={map.traffic === 'on'} onClick={map.toggleTraffic}>{map.traffic === 'on' ? 'Hide traffic' : 'Show traffic'}</Button>;
+  const trafficButton = canShowTraffic && <Button className="min-h-12 min-w-12" variant={map.traffic === 'on' ? 'secondary' : 'ghost'} aria-pressed={map.traffic === 'on'} onClick={map.toggleTraffic}>{map.traffic === 'on' ? 'Hide traffic' : 'Show traffic'}</Button>;
   return <section className={current ? 'rd-active-map' : 'min-w-0 space-y-2'} data-expanded={current && expanded ? '' : undefined} aria-label="Job route map">
     {valid ? <>
       <div className={current ? 'rd-active-map-canvas' : `relative z-0 ${expanded ? 'h-[420px]' : 'h-[220px] sm:h-[240px]'} w-full overflow-hidden rounded-xl border bg-white`} aria-busy={map.state === 'loading'}>
         <div ref={container} className="absolute inset-0" role="region" aria-label="Street map with pickup and drop-off markers" />
         {map.state === 'loading' && <div className="pointer-events-none absolute inset-0 grid place-items-center bg-white/90 text-sm" role="status">Loading map…</div>}
+        {current && mapLoaded && activeAlternative && road?.onCompare && <Button
+          type="button"
+          className="absolute left-3 top-3 z-10 min-h-12 bg-white text-foreground shadow-sm"
+          variant="outline"
+          onClick={road.onCompare}
+        >Compare routes</Button>}
         {(mapLoaded || current && expanded) && <div className="absolute right-3 top-3 grid gap-1" aria-label="Map controls">
           {mapLoaded && <><Button className="min-h-12 min-w-12 bg-white text-foreground" variant="outline" aria-label="Zoom in" onClick={() => map.zoom(1)}>+</Button><Button className="min-h-12 min-w-12 bg-white text-foreground" variant="outline" aria-label="Zoom out" onClick={() => map.zoom(-1)}>−</Button></>}
           {mapLoaded && current && fresh && <Button className="min-h-12 min-w-12 bg-white text-foreground" variant="outline" aria-label="Centre on me" onClick={map.center}><LocateFixed size={19} aria-hidden="true"/></Button>}
@@ -60,8 +72,8 @@ export function JobRouteMap({ pickup, dropoff, navigation = 'pickup', bookingId,
         </div>}
         {current && map.state === 'error' && <p className="rd-map-message" role="status">Map unavailable. Open Google Maps for directions.</p>}
       </div>
-      {current ? canLoadRoute && <details ref={routeTools} className="rd-active-route-tools">
-        <summary><span>Route to {navigation === 'pickup' ? 'pickup' : 'drop-off'}</span><span role="status" className="rd-active-route-status">{summary?.leg === navigation ? summary.text : ''}</span><ChevronDown size={17} aria-hidden="true"/></summary>
+      {current ? (canLoadRoute || canShowTraffic) && <details ref={routeTools} className="rd-active-route-tools">
+        <summary><span>{canLoadRoute ? `Route to ${navigation === 'pickup' ? 'pickup' : 'drop-off'}` : 'Live traffic'}</span><span role="status" className="rd-active-route-status">{summary?.leg === navigation ? summary.text : ''}</span><ChevronDown size={17} aria-hidden="true"/></summary>
         <div>{trafficButton}{routeControls}</div>
       </details> : <>
         {map.state === 'error' && <p className="text-sm text-muted-foreground" role="status">Map unavailable. Use the booking addresses for directions.</p>}

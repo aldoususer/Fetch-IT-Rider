@@ -11,6 +11,7 @@ async function handlePOST(req: NextRequest) {
     let sameOrigin = !origin;
     try { if (origin) sameOrigin = ['http:', 'https:'].includes(new URL(origin).protocol) && new URL(origin).host === req.headers.get('host'); } catch {}
     if (!sameOrigin || req.headers.get('sec-fetch-site') === 'cross-site') return NextResponse.json({ error: 'This request is not allowed.' }, { status: 403 });
+    if (process.env.TOMTOM_API_KEY?.trim()) return reply({ provider: 'standard', traffic: 'tomtom' });
     const key = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY?.trim();
     if (!key || key.includes('your-google') || process.env.GOOGLE_MAPS_ENABLED !== '1') return reply({ provider: 'standard', reason: 'disabled' });
     const configured = Number(process.env.GOOGLE_MAPS_DAILY_LIMIT ?? '100');
