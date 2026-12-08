@@ -30,7 +30,7 @@ export function JobPreview({ job, onAccept, onReleased, acceptanceBlock }: { job
   return <div className="rd-flow">
     <div className="rd-flow-body rd-offer-body">
       <div className="rd-offer-lead">
-        <div><p className="rd-help">{cash && !separateCash ? 'You earn · collect in cash' : 'You earn'}</p><strong>₱{fare.toFixed(2)}</strong></div>
+        <div><p className="rd-help">{cash && !separateCash ? 'You earn · Cash' : 'You earn'}</p><strong>₱{fare.toFixed(2)}</strong></div>
         {job.status==='MATCHED' && <OfferCountdown expiresAt={job.assignmentExpiresAt}/>}
       </div>
       {separateCash && <p className="rd-help">{cashDue === 0 ? "Fetch-It reward · no cash to collect" : <>Cash to collect <strong>₱{cashDue.toFixed(2)}</strong></>}</p>}

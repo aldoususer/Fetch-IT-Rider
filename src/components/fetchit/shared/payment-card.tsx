@@ -6,8 +6,8 @@ import { readFareSnapshot } from "@/lib/fare-policy";
 import { Button } from "@/components/ui/button";
 import { PAYMENT_STATUS_LABEL, PAYMENT_METHOD_LABEL, cashConfirmationAvailable, cashDueForBooking, completionPaymentError, deliveryCashCompletionError, isDemoPayment, rewardCoversFare, type PaymentMethod, type PaymentStatus } from "@/lib/payment-policy";
 type PaymentBooking = { fareBreakdown?: unknown; type: string; dropoffReachedAt: string | null; paymentMethod: PaymentMethod; paymentStatus: PaymentStatus; status: string; totalFare: number; rewardDiscount?: number; rewardStamps?: number | null; customerPaidAmount: number | null; riderReceivedAmount: number | null; customerPaidAt: string | null; riderReceivedAt: string | null; paidAt: string | null; paymentReference: string | null; demoCommissionBps: number | null; demoCommission: number | null; demoRiderEarnings: number | null; demoPayoutAt: string | null; demoPayoutReference: string | null };
-export type PaymentAction = { formId: string; label: string; disabled: boolean; busy: boolean };
-export function PaymentCard({ bookingId, role, readOnly = false, summaryOnly = false, embedded = false, actionsDisabled = false, onActionFailure, onPaymentReady, onPaymentAction }: { bookingId: string; role: "CUSTOMER" | "RIDER"; readOnly?: boolean; summaryOnly?: boolean; embedded?: boolean; actionsDisabled?: boolean; onActionFailure?: () => void; onPaymentReady?: (ready: boolean) => void; onPaymentAction?: (action: PaymentAction | null) => void }) {
+export type PaymentAction = { kind: 'dropoff_arrival' | 'cash_payment'; formId: string; label: string; disabled: boolean; busy: boolean };
+export function PaymentCard({ bookingId, role, readOnly = false, summaryOnly = false, embedded = false, conciseRider = false, actionsDisabled = false, onActionFailure, onPaymentReady, onPaymentAction, onCashWaitingChange }: { bookingId: string; role: "CUSTOMER" | "RIDER"; readOnly?: boolean; summaryOnly?: boolean; embedded?: boolean; conciseRider?: boolean; actionsDisabled?: boolean; onActionFailure?: () => void; onPaymentReady?: (ready: boolean) => void; onPaymentAction?: (action: PaymentAction | null) => void; onCashWaitingChange?: (waiting: boolean) => void }) {
   const [booking, setBooking] = useState<PaymentBooking | null>(null);
   const [amount, setAmount] = useState("");
   const [busy, setBusy] = useState(false);
@@ -85,13 +85,25 @@ export function PaymentCard({ bookingId, role, readOnly = false, summaryOnly = f
   const formId = `payment-action-${bookingId}`;
   const actionKind = canArrive ? 'dropoff_arrival' : canConfirm ? 'cash_payment' : null;
   const actionLabel = canArrive ? busy ? 'Confirming arrival…' : 'I’m at drop-off' : busy ? 'Confirming cash…' : 'Confirm cash received';
-  const actionDisabled = busy || actionsDisabled || (actionKind === 'cash_payment' && !confirmationAmount);
+  const actionDisabled = busy || actionsDisabled || !!error || (actionKind === 'cash_payment' && !confirmationAmount);
   useEffect(() => {
-    onPaymentAction?.(docked && !readOnly && !summaryOnly && actionKind ? { formId, label: actionLabel, disabled: actionDisabled, busy } : null);
+    onPaymentAction?.(docked && !readOnly && !summaryOnly && actionKind ? { kind: actionKind, formId, label: actionLabel, disabled: actionDisabled, busy } : null);
   }, [onPaymentAction, docked, readOnly, summaryOnly, actionKind, formId, actionLabel, actionDisabled, busy]);
   useEffect(() => () => onPaymentAction?.(null), [onPaymentAction]);
+  const waitingForCustomer = !!booking && booking.paymentMethod === 'CASH' && booking.status === 'IN_TRANSIT'
+    && booking.paymentStatus !== 'REFUNDED' && !!booking.riderReceivedAt && !booking.customerPaidAt && !error;
+  useEffect(() => onCashWaitingChange?.(waitingForCustomer), [onCashWaitingChange, waitingForCustomer]);
   if (readOnly) return <p className="text-xs text-muted-foreground">Reconnect to view the payment record.</p>;
   if (isCovered) return <section className="space-y-2 text-sm" aria-label="Payment"><strong>Covered by Fetch-It rewards</strong><p>{booking.paymentStatus === "REFUNDED" ? "Reward refunded." : "No cash to collect."}</p></section>;
+  if (conciseRider && docked && role === 'RIDER' && booking?.paymentMethod === 'CASH' && !summaryOnly) {
+    if (waitingForCustomer && !busy) return null; // One waiting message lives in the rider action area.
+    if (canConfirm) return <section className="rd-payment-content text-sm" aria-label="Payment">
+      <p className="rd-payment-total">Cash to collect <strong>₱{fareAmount}</strong></p>
+      <form id={formId} onSubmit={event => { event.preventDefault(); void confirmCash('cash_payment'); }}/>
+      {notice && busy && <p role="status">{notice}</p>}
+      {error && <p role="alert" className="text-destructive">{error}</p>}
+    </section>;
+  }
   return <section className={embedded ? "rd-payment-content space-y-3 text-sm" : "rounded-xl border p-4 space-y-3 text-sm"} aria-label="Payment" aria-busy={!booking && !error}>
     <div className="flex justify-between gap-2"><strong>{booking ? PAYMENT_METHOD_LABEL[booking.paymentMethod] : "Payment"}</strong><span role="status">{booking ? PAYMENT_STATUS_LABEL[booking.paymentStatus] : "Checking payment status…"}</span></div>
     {!!booking?.rewardDiscount && <p>Fetch-It reward −₱{booking.rewardDiscount.toFixed(2)} · Cash due ₱{fareAmount}</p>}

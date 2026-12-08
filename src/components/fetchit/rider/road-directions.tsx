@@ -71,11 +71,11 @@ export function RoadDirections({ bookingId, stage, vehicleClass = 'SEDAN', onRou
   const routeSummary = busy ? 'Loading route…' : error ? 'Route unavailable · Retry' : offline ? 'Offline' : route ? `${formatDistance(route.distanceMeters)} · ${routeEstimate} min` : autoLoad ? 'Waiting for GPS' : '';
   useEffect(() => { onSummary?.(routeSummary); }, [onSummary, routeSummary]);
   return <section className="rd-directions" aria-label="Road directions" aria-busy={busy}>
-    <div className="rd-directions-heading"><strong>{'Route to ' + (stage === 'ACCEPTED' ? 'pickup' : 'drop-off')}</strong><Button className="min-h-12" variant="outline" disabled={busy || offline} onClick={()=>void load()}>{busy ? 'Loading route…' : error && autoLoad ? 'Retry route' : route ? 'Refresh route' : 'Load route'}</Button></div>
+    <div className="rd-directions-heading">{!autoLoad && <strong>{'Route to ' + (stage === 'ACCEPTED' ? 'pickup' : 'drop-off')}</strong>}<Button className="min-h-12" variant="outline" disabled={busy || offline} onClick={()=>void load()}>{busy ? 'Loading route…' : error && autoLoad ? 'Retry route' : route ? 'Refresh route' : 'Load route'}</Button></div>
     {offline && <p role="status">You’re offline. Saved directions may be outdated.</p>}
     {error && <p role="status">{error} You can still use the external navigation link.</p>}
     {route && <>
-      <p>{formatDistance(route.distanceMeters)} · Estimated {routeEstimate} min <span className="rd-help">· Planning estimate, no live traffic</span></p>
+      <p>{!autoLoad && <>{formatDistance(route.distanceMeters)} · Estimated {routeEstimate} min </>}<span className="rd-help">ETA excludes live traffic.</span></p>
       {alternative && <Button ref={compareButton} className="min-h-12" variant="outline" disabled={busy} onClick={() => setComparing(true)}>Compare alternate route</Button>}
       <div className="rd-current-stop" aria-live="polite">{progress?.offRoute ? <><strong>You appear to be off route</strong><p>{busy ? 'Updating directions…' : 'Refresh the route when it is safe to do so.'}</p></> : progress?.arrived ? <><strong>You’re near the destination</strong><p>Confirm the address before marking arrival. Navigation does not update the booking.</p></> : current ? <><strong>{current.instruction}</strong><p>{next ? `In about ${progress!.toTurnMeters} m: ${next.instruction}` : `${progress!.remainingMeters} m remaining`}</p></> : <p>Waiting for a fresh, accurate shared location. Directions below remain available.</p>}</div>
       <details><summary>All turn instructions</summary><ol>{route.steps.map((step, i)=><li key={i}><span>{step.instruction}</span><small>{step.distance >= 1000 ? (step.distance / 1000).toFixed(1) + ' km' : Math.round(step.distance) + ' m'}</small></li>)}</ol></details>
@@ -103,6 +103,5 @@ export function RoadDirections({ bookingId, stage, vehicleClass = 'SEDAN', onRou
         </DialogFooter>
       </DialogContent>
     </Dialog>}
-    {!route && !busy && !error && <p className="rd-help">Traffic shown where available.</p>}
   </section>;
 }

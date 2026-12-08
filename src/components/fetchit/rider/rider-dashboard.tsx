@@ -12,6 +12,7 @@ import { useRiderAlerts } from "@/hooks/use-rider-alerts";
 import { RiderNotifications } from "./rider-notifications";
 import type { RiderAlert } from "@/lib/rider-alerts";
 import { PickupProgress } from "./pickup-progress";
+import type { PickupProgress as SavedPickupProgress } from "@/lib/pickup-progress";
 import { PickupQrScanner } from "./pickup-qr-scanner";
 import { BrowserLocation } from "./browser-location";
 import type { RiderProfileData } from "../shared/rider-profile";
@@ -175,6 +176,25 @@ export function RiderDashboard() {
   const [jobLists, setJobLists] = useState<Partial<Record<string, Job[]>>>({});
   const [jobsCheckedAt, setJobsCheckedAt] = useState<string | null>(null);
   const [activeJob, setActiveJob] = useState<Job | null>(null);
+  const [pickupProgress, setPickupProgress] = useState<{ jobId: string; stage: SavedPickupProgress['stage'] | null } | null>(null);
+  const [riderDropoffJobId, setRiderDropoffJobId] = useState<string | null>(null);
+  const activeJobId = activeJob?.id;
+  const pickupStage = pickupProgress?.jobId === activeJobId ? pickupProgress?.stage : null;
+  const riderAtDropoff = !!activeJobId && riderDropoffJobId === activeJobId;
+  const dropoffStorageKey = user?.id ? `fetchit:rider-dropoff:${user.id}` : null;
+  useEffect(() => {
+    try { setRiderDropoffJobId(dropoffStorageKey ? sessionStorage.getItem(dropoffStorageKey) : null); }
+    catch { setRiderDropoffJobId(null); }
+  }, [dropoffStorageKey]);
+  const onPickupStageChange = useCallback((stage: SavedPickupProgress['stage'] | null) => {
+    if (activeJobId) setPickupProgress({ jobId: activeJobId, stage });
+  }, [activeJobId]);
+  function markRiderAtDropoff() {
+    if (!activeJobId) return;
+    setRiderDropoffJobId(activeJobId);
+    try { if (dropoffStorageKey) sessionStorage.setItem(dropoffStorageKey, activeJobId); }
+    catch { /* The current tab still shows the selected stage. */ }
+  }
   const [jobErrors, setJobErrors] = useState<Partial<Record<string, string>>>({});
   useEffect(() => {
     if (user?.id && activeJob && (isHistoryJob(activeJob) || activeJob.riderId !== user.id)) void removeProofDraft(user.id, activeJob.id).catch(() => {});
@@ -511,9 +531,9 @@ export function RiderDashboard() {
     <RiderAccountProfile showReviews open={profileOpen} onOpenChange={setProfileOpen}/>
     <Dialog open={!!activeJob} onOpenChange={open=>{if(!open)closeJob();}}><DialogContent fullScreenOnMobile className={cn("rd-job-screen", reviewingRequest && "rd-offer-sheet")} data-service={activeJob?.type} showCloseButton={false} onCloseAutoFocus={event=>{event.preventDefault();(lastJobTrigger.current?.isConnected?lastJobTrigger.current:workspaceHeading.current)?.focus({preventScroll:true});}}>
       {reviewingRequest && <OfferSheetHandle onDismiss={closeJob}/>}
-      {activeJob && <><div className="rd-job-screen-heading"><Button variant="ghost" onClick={closeJob} aria-label="Back to jobs"><ArrowLeft size={20}/><span>Back</span></Button><DialogHeader><DialogTitle>{isHistoryJob(activeJob)?'Booking summary': ['PENDING','MATCHED'].includes(activeJob.status)?'Review request':'Current job'} <span className="rd-job-reference">· {activeJob.refCode}</span></DialogTitle><DialogDescription className="rd-job-heading-meta"><RiderServiceBadge type={activeJob.type}/><span>{activeJob.status === 'PENDING' ? 'New request' : activeJob.type==='RIDE' && activeJob.status==='PICKED_UP' ? 'Pickup code verified' : statusLabel(activeJob.status,activeJob.type==='RIDE'?'RIDE':'DELIVERY')}</span></DialogDescription></DialogHeader></div>
+      {activeJob && <><div className="rd-job-screen-heading"><Button variant="ghost" onClick={closeJob} aria-label="Back to jobs"><ArrowLeft size={20}/><span>Back</span></Button><DialogHeader><DialogTitle>{isHistoryJob(activeJob)?'Booking summary': ['PENDING','MATCHED'].includes(activeJob.status)?'Review request':'Current job'} <span className="rd-job-reference">· {activeJob.refCode}</span></DialogTitle><DialogDescription className="rd-job-heading-meta"><RiderServiceBadge type={activeJob.type}/><span role="status">{activeJobStatusLabel(activeJob.status, activeJob.type === 'RIDE', pickupStage, riderAtDropoff || !!activeJob.customerDropoffConfirmedAt)}</span></DialogDescription></DialogHeader></div>
         {isHistoryJob(activeJob)?<JobHistorySummary key={activeJob.id} job={activeJob} offline={!connected} onBack={closeJob} onEarnings={()=>navigation.navigate('earnings',null,true)}/>:['PENDING','MATCHED'].includes(activeJob.status)?<JobPreview key={activeJob.id} job={activeJob} acceptanceBlock={!connected ? "Reconnect to accept this request." : boardConnection.status !== "connected" ? "Checking current job availability. Wait for the connection to recover." : !stats || statsError ? "Check your availability before accepting." : activeJob.status === "PENDING" && (stats.offeredJobs??0)>0 ? "Accept or decline your exclusive offer before choosing another request." : activeJob.status === "PENDING" && stats.activeJobs > 0 ? "Finish your active booking before accepting another request." : undefined} onAccept={onPhase=>accept(activeJob,onPhase)} onReleased={()=>{navigation.navigate(tab,null,true);void refreshBoard();}}/>
-          : <ActiveJobFlow key={activeJob.id} job={activeJob} connected={connected} connectionReady={connected && boardConnection.status === "connected"} onDraftChange={dirty=>{detailDirty.current=dirty;}} onUpdated={updated=>{setActiveJob(previous=>previous?mergeRiderJob(previous,{...previous,...updated}):previous);void loadJobs().catch(()=>{});void loadStats();}} onClose={closeJob}/>}</>}
+          : <ActiveJobFlow key={activeJob.id} job={activeJob} pickupStage={pickupStage} onPickupStageChange={onPickupStageChange} riderAtDropoff={riderAtDropoff} onDropoffArrival={markRiderAtDropoff} connected={connected} connectionReady={connected && boardConnection.status === "connected"} onDraftChange={dirty=>{detailDirty.current=dirty;}} onUpdated={updated=>{setActiveJob(previous=>previous?mergeRiderJob(previous,{...previous,...updated}):previous);void loadJobs().catch(()=>{});void loadStats();}} onClose={closeJob}/>}</>}
     </DialogContent></Dialog>
   </div>;
 }
@@ -753,8 +773,21 @@ const NEXT_STATUS: Record<BookingStatus, BookingStatus | null> = {
   CANCELLED: null,
 };
 
+function activeJobStatusLabel(status: BookingStatus, isRide: boolean, pickupStage?: SavedPickupProgress['stage'] | null, atDropoff = false) {
+  if (status === 'PENDING' || status === 'MATCHED') return 'Offer for you';
+  if (isRide && status === 'ACCEPTED' && pickupStage === 'ARRIVED') return 'Arrived at pickup';
+  if (isRide && status === 'ACCEPTED' && pickupStage === 'HEADING') return 'Heading to pickup';
+  if (isRide && status === 'PICKED_UP') return 'Pickup code verified';
+  if (isRide && status === 'IN_TRANSIT' && atDropoff) return 'Arrived at drop-off';
+  return statusLabel(status, isRide ? 'RIDE' : 'DELIVERY');
+}
+
 function ActiveJobFlow({
   job,
+  pickupStage,
+  onPickupStageChange,
+  riderAtDropoff,
+  onDropoffArrival,
   connected,
   connectionReady,
   onUpdated,
@@ -762,6 +795,10 @@ function ActiveJobFlow({
   onDraftChange,
 }: {
   job: Job;
+  pickupStage?: SavedPickupProgress['stage'] | null;
+  onPickupStageChange: (stage: SavedPickupProgress['stage'] | null) => void;
+  riderAtDropoff?: boolean;
+  onDropoffArrival: () => void;
   connected: boolean;
   connectionReady: boolean;
   onUpdated: (u: Partial<Job>) => void;
@@ -779,12 +816,13 @@ function ActiveJobFlow({
   const [actionPhase, setActionPhase] = useState("");
   const [pickupOtp, setPickupOtp] = useState("");
   const [pickupOtpError, setPickupOtpError] = useState<string | null>(null);
-  const [pickupArrived, setPickupArrived] = useState(false);
   const [manualPickup, setManualPickup] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
+  const [paymentDetailsOpen, setPaymentDetailsOpen] = useState(false);
   const [paymentReady, setPaymentReady] = useState(false);
   const [paymentAction, setPaymentAction] = useState<PaymentAction | null>(null);
+  const [cashWaiting, setCashWaiting] = useState(false);
   const [proofState, setProofState] = useState<ProofState>({ busy: false, preparing: false, hasSignature: false, hasPhoto: false });
   const flow = useRef<HTMLDivElement>(null);
   const paymentSection=useRef<HTMLDivElement>(null), proofSection=useRef<HTMLDivElement>(null), pickupInput=useRef<HTMLInputElement>(null);
@@ -840,10 +878,12 @@ function ActiveJobFlow({
       } catch {
         /* ignore */
       }
-      toast({
-        title: `Status: ${statusLabel(data.booking.status as BookingStatus, isRide ? "RIDE" : "DELIVERY")}`,
-        description: job.refCode,
-      });
+      if (!verifyingPickup) {
+        toast({
+          title: `Status: ${statusLabel(data.booking.status as BookingStatus, isRide ? "RIDE" : "DELIVERY")}`,
+          description: job.refCode,
+        });
+      }
       if (data.booking.status === "DELIVERED") {
         setShowProof(false);
       }
@@ -852,7 +892,14 @@ function ActiveJobFlow({
         setActionPhase("Checking whether your update was already saved…");
         const order = ["ACCEPTED", "PICKED_UP", "IN_TRANSIT", "DELIVERED"];
         const saved = await savedMutation<{ booking: Job }>(`/api/bookings/${job.id}`, state => state.booking?.id === job.id && state.booking.riderId === job.riderId && order.indexOf(state.booking.status) >= order.indexOf(to));
-        if (saved) { outcome = "recovered"; setPickupOtp(""); onUpdated(saved.booking); if (saved.booking.status === "DELIVERED") setShowProof(false); toast({ title: "Your update is saved", description: job.refCode }); return; }
+        if (saved) {
+          outcome = "recovered";
+          setPickupOtp("");
+          onUpdated(saved.booking);
+          if (saved.booking.status === "DELIVERED") setShowProof(false);
+          if (!verifyingPickup) toast({ title: "Your update is saved", description: job.refCode });
+          return;
+        }
       }
       outcome = uncertain ? "uncertain" : "failed";
       void recovery.recheck();
@@ -914,29 +961,31 @@ function ActiveJobFlow({
       screen.style.removeProperty('--rd-viewport-top');
     };
   }, []);
-  const action = riderNextAction({ ...job, pickupCode: pickupOtp, paymentReady, proofOpen: showProof });
+  const pickupArrived = pickupStage === 'ARRIVED';
+  const arrivedAtDropoff = isRide && status === 'IN_TRANSIT' && (riderAtDropoff || !!job.customerDropoffConfirmedAt);
+  const action = riderNextAction({ ...job, pickupCode: pickupOtp, paymentReady, proofOpen: showProof, riderAtDropoff });
   const awaitingPassenger = action.kind === 'confirmation';
   const ridePickup = isRide && status === 'ACCEPTED';
   const showPickupVerification = ridePickup && (pickupArrived || manualPickup);
   const showArrivalActions = ridePickup && !showPickupVerification;
-  const showPayment = status === 'IN_TRANSIT' && !awaitingPassenger && (paymentOpen || action.kind === 'payment' && !!paymentAction);
-  const workPanelOpen = awaitingPassenger || showPayment || showProof || detailsOpen;
-  const feedback = actionPhase || (!connected ? 'You’re offline. Job details may be outdated. Your entries are kept here.'
-    : recovery.error || (!ready ? 'Checking the latest job status…'
-    : action.kind === 'payment' && paymentAction ? paymentAction.busy ? 'Saving your payment update…' : paymentAction.label === 'I’m at drop-off' ? 'Confirm arrival when you reach the destination.' : 'Confirm only after collecting the cash fare.'
-    : awaitingPassenger || showArrivalActions || action.kind === 'pickup' ? '' : action.hint || (showProof ? `${proofState.hasSignature ? 'Signature ready' : 'Signature needed'} · ${proofState.hasPhoto ? 'Photo ready' : 'Photo needed'}` : '')));
+  const paymentDue = action.kind === 'payment';
+  const waitingForCash = paymentDue && cashWaiting && !paymentAction;
+  const showPayment = paymentDue && !waitingForCash && (paymentOpen || paymentAction?.kind === 'cash_payment');
+  const workPanelOpen = showPayment || showProof || detailsOpen;
+  const feedback = actionPhase || (!connected ? 'Offline. Your entries are kept.'
+    : recovery.error || (!ready ? 'Checking job status…' : waitingForCash ? 'Cash received · Waiting for customer confirmation' : ''));
   useEffect(() => {
     if (paymentOpen && !awaitingPassenger) paymentSection.current?.focus({ preventScroll: true });
   }, [paymentOpen, awaitingPassenger]);
 
   return (
-    <div className="rd-flow rd-active-flow" data-details-open={detailsOpen ? '' : undefined} ref={flow}>
-      <JobRouteMap key={`map:${job.id}`} bookingId={job.id} stage={job.status} vehicleClass={job.vehicleClass} pickup={pickup} dropoff={dropoff} navigation={stop.navigation} layout="current"/>
+    <div className="rd-flow rd-active-flow" data-details-open={detailsOpen ? '' : undefined} data-proof-open={showProof ? '' : undefined} ref={flow}>
+      <JobRouteMap key={`map:${job.id}`} bookingId={job.id} stage={job.status} vehicleClass={job.vehicleClass} pickup={pickup} dropoff={dropoff} navigation={stop.navigation} layout="current" hideRouteTools={(ridePickup && pickupArrived || arrivedAtDropoff || paymentDue && (paymentAction?.kind === 'cash_payment' || waitingForCash) || showProof) && !detailsOpen}/>
       <div className="rd-job-sheet">
       <section className="rd-job-stop" aria-label="Next stop">
         <div className="rd-job-stop-copy">
-          <p>{stop.label} {ridePickup && pickupArrived && <span>· Arrived</span>}</p>
-          <strong>{stop.address}</strong>
+          <p>{stop.label}</p>
+          <strong>{compactAddress(stop.address) || stop.address}</strong>
           {job.customer?.name && <span className="rd-job-person">{job.customer.name}</span>}
         </div>
         {directionsUrl && <a className="rd-job-stop-link" target="_blank" rel="noopener noreferrer" href={directionsUrl} aria-label={`Navigate to ${stop.label.toLowerCase()} in Google Maps`} title="Open Google Maps"><Navigation size={19} aria-hidden="true"/> <span>Navigate</span></a>}
@@ -946,19 +995,18 @@ function ActiveJobFlow({
         {!awaitingPassenger && job.customer?.phone && <a className="rd-job-call" href={`tel:${job.customer.phone}`}><Phone size={16} aria-hidden="true"/> {isRide ? 'Call passenger' : 'Call customer'}</a>}
       </div>
       <div className="rd-job-work" hidden={!workPanelOpen}>
-      {awaitingPassenger && <CustomerConfirmationChecklist job={job} label={action.label} hint={action.hint}/>}
-
       {status === 'IN_TRANSIT' && <div ref={paymentSection} tabIndex={-1} className="rd-payment-panel" hidden={!showPayment}>
-        <PaymentCard embedded key={`${job.id}:${status}`} bookingId={job.id} role="RIDER" actionsDisabled={!ready || awaitingPassenger} onActionFailure={()=>void recovery.recheck()} onPaymentReady={setPaymentReady} onPaymentAction={setPaymentAction}/>
+        <PaymentCard embedded conciseRider={paymentAction?.kind === 'cash_payment' || waitingForCash} key={`${job.id}:${status}`} bookingId={job.id} role="RIDER" actionsDisabled={!ready || !paymentDue} onActionFailure={()=>{setPaymentOpen(true);void recovery.recheck();}} onPaymentReady={setPaymentReady} onPaymentAction={setPaymentAction} onCashWaitingChange={setCashWaiting}/>
       </div>}
       {showProof && (
-        <div ref={proofSection}><div className="flex items-center justify-between gap-3"><h3 className="font-semibold">Delivery proof</h3><Button variant="ghost" disabled={proofState.busy} onClick={()=>{if(!proofState.unsafe || window.confirm("Some proof details have not finished saving. Close anyway?"))setShowProof(false);}}>Close proof capture</Button></div><ProofCapture
+        <div ref={proofSection}><ProofCapture
           disabled={!ready || !paymentReady}
           onActionFailure={()=>void recovery.recheck()}
           bookingId={job.id}
           ownerId={ownerId}
           photoAlreadySaved={job.hasDeliveryPhoto ?? false}
           onProofState={setProofState}
+          onClose={() => { if (!proofState.unsafe || window.confirm("Some proof details are still saving. Close proof?")) setShowProof(false); }}
           onDone={(completed) => {
             setShowProof(false);
             if (completed) onUpdated({ status: "DELIVERED" });
@@ -972,7 +1020,7 @@ function ActiveJobFlow({
           const reached = index <= STATUS_STEPS.indexOf(status);
           return <li key={step} aria-current={step === status ? 'step' : undefined}>
             {reached ? <CheckCircle2 size={16} aria-hidden="true"/> : <CircleDot size={16} aria-hidden="true"/>}
-            {isRide && step === "PICKED_UP" ? "Pickup code verified" : statusLabel(step, isRide ? "RIDE" : "DELIVERY")}
+            {activeJobStatusLabel(step, isRide, step === status ? pickupStage : null, step === status && arrivedAtDropoff)}
           </li>;
         })}
       </ol>
@@ -980,8 +1028,8 @@ function ActiveJobFlow({
         <div><dt>Boarding confirmation</dt><dd>{job.customerPickupConfirmedAt ? 'Confirmed' : 'Pending'}</dd></div>
         {status === 'IN_TRANSIT' && <div><dt>Drop-off confirmation</dt><dd>{job.customerDropoffConfirmedAt ? 'Confirmed' : 'Pending'}</dd></div>}
       </dl>}
-      {status === 'IN_TRANSIT' ? !awaitingPassenger && !showPayment && <Button variant="outline" onClick={() => setPaymentOpen(true)}>View payment details</Button> : <details className="rd-details"><summary>Payment details<ChevronDown size={16} aria-hidden="true"/></summary>{detailsOpen && <PaymentCard embedded bookingId={job.id} role="RIDER" actionsDisabled summaryOnly/>}</details>}
-      {fullRouteUrl && <a className="rd-stop-link" target="_blank" rel="noopener noreferrer" href={fullRouteUrl}>View full route in Google Maps <span aria-hidden="true">↗</span></a>}
+      <details className="rd-details" onToggle={event => setPaymentDetailsOpen(event.currentTarget.open)}><summary>Payment details<ChevronDown size={16} aria-hidden="true"/></summary>{detailsOpen && paymentDetailsOpen && <PaymentCard embedded bookingId={job.id} role="RIDER" actionsDisabled summaryOnly/>}</details>
+      <details className="rd-details"><summary>Route and stops<ChevronDown size={16} aria-hidden="true"/></summary>
       {/* Itinerary */}
       <div className="space-y-2 text-sm">
         <div className="flex items-start gap-2">
@@ -1004,6 +1052,8 @@ function ActiveJobFlow({
           </div>
         </div>
       </div>
+      {fullRouteUrl && <a className="rd-stop-link" target="_blank" rel="noopener noreferrer" href={fullRouteUrl}>View full route in Google Maps <span aria-hidden="true">↗</span></a>}
+      </details>
 
       {/* Cargo / passenger info */}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm border rounded-lg p-3 bg-muted/30">
@@ -1036,7 +1086,8 @@ function ActiveJobFlow({
           <p className="rd-help rd-action-feedback" role="status">{feedback}</p>
           {actionPhase && <SlowRequestFeedback message="Still checking your update. Keep this job open."/>}
           {connected && connectionReady && recovery.error && !updating && <Button variant="outline" onClick={()=>void recovery.recheck()}>Retry booking check</Button>}
-          {ridePickup && <div hidden={!showArrivalActions}><PickupProgress bookingId={job.id} disabled={!ready} onArrivalChange={setPickupArrived} onActionFailure={()=>void recovery.recheck()} /></div>}
+          {awaitingPassenger && <CustomerConfirmationChecklist job={job} label={action.label}/>}
+          {ridePickup && <div hidden={!showArrivalActions}><PickupProgress bookingId={job.id} disabled={!ready} onStageChange={onPickupStageChange} onActionFailure={()=>void recovery.recheck()} /></div>}
           {showPickupVerification && <section className="rd-pickup-verification" aria-label="Verify passenger pickup">
             {pickupOtpError && <p id={`pickup-error-${job.id}`} role="alert" className="text-sm text-destructive">{pickupOtpError}</p>}
             {manualPickup ? <>
@@ -1049,7 +1100,8 @@ function ActiveJobFlow({
             </>}
           </section>}
           {!ridePickup && !awaitingPassenger && <div className="rd-action-row">
-          {action.kind === 'payment' ? paymentAction ? <Button className="rd-service-action" type="submit" form={paymentAction.formId} disabled={!ready || updating || paymentAction.disabled}>{paymentAction.label}</Button> : <Button className="rd-service-action" disabled={!ready || updating} onClick={() => setPaymentOpen(true)}>{action.label}</Button>
+          {action.kind === 'arrive' ? <Button className="rd-service-action" disabled={!ready || updating} onClick={onDropoffArrival}>{action.label}</Button>
+            : action.kind === 'payment' ? !waitingForCash && (paymentAction ? <Button className="rd-service-action" type="submit" form={paymentAction.formId} disabled={!ready || updating || paymentAction.disabled}>{paymentAction.label}</Button> : !paymentOpen && <Button className="rd-service-action" disabled={!ready || updating} onClick={() => setPaymentOpen(true)}>{action.label}</Button>)
             : action.kind === 'proof' ? <Button className="rd-service-action" disabled={!ready || updating || !paymentReady} onClick={()=>setShowProof(true)}><ShieldCheck size={18}/>{action.label}</Button>
             : action.kind === 'submit-proof' ? <Button className="rd-service-action" type="submit" form={`delivery-proof-${job.id}`} disabled={!ready || !paymentReady || proofState.busy || updating || !proofState.hasSignature || !proofState.hasPhoto}>{proofState.preparing ? 'Preparing photo…' : proofState.busy ? 'Confirming delivery…' : 'Complete delivery'}</Button>
             : canAdvance && <Button className="rd-service-action" size="lg" onClick={()=>advance(nextStatus!)} disabled={!ready || updating || !!customerConfirmationMessage || (nextStatus === 'DELIVERED' && !paymentReady)}>{updating ? <Loader2 size={18} className="animate-spin"/> : <CheckCircle2 size={18}/>} {nextLabel}</Button>}

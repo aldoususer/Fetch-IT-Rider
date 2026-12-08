@@ -38,13 +38,14 @@ test('rider endpoints block starting and completing a ride until the correspondi
 const text=node=>typeof node==='string'?node:Array.isArray(node)?node.map(text).join(' '):node&&typeof node==='object'?text(node.props?.children):'';
 function flow(record=base,{applyUpdates=false}={}){const file='src/components/fetchit/rider/rider-dashboard.tsx',source=fs.readFileSync(file,'utf8'),ast=ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),fn=ast.statements.find(s=>ts.isFunctionDeclaration(s)&&s.name.text==='ActiveJobFlow');
  const constants=ast.statements.filter(s=>ts.isVariableStatement(s)&&s.declarationList.declarations.some(d=>['STATUS_STEPS','NEXT_STATUS'].includes(d.name.text))).map(s=>s.getText(ast)).join('\n');
- const slots=[],bodies=[],updates=[];let index=0,resolve;const effects=[];const hooks={useRef(initial){const i=index++;return slots[i]??={current:initial};},useState(initial){const i=index++;if(!(i in slots))slots[i]=initial;return[slots[i],v=>slots[i]=v];},useEffect(fn){index++;effects.push(fn);}};
+ const slots=[],bodies=[],updates=[];let index=0,resolve,pickupStage=null,riderAtDropoff=false;const effects=[];const hooks={useRef(initial){const i=index++;return slots[i]??={current:initial};},useState(initial){const i=index++;if(!(i in slots))slots[i]=initial;return[slots[i],v=>slots[i]=v];},useEffect(fn){index++;effects.push(fn);}};
  const runtime={jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})};const globals={riderNextAction:require("./helpers/rider-next-action.cjs").riderNextAction,CustomerConfirmationChecklist:"CustomerConfirmationChecklist",rideConfirmationError:require("./helpers/ride-confirmation-policy.cjs").rideConfirmationError,...hooks,useAppStore: fn=>fn({user:{id:'rider'}}),SlowRequestFeedback:'SlowRequestFeedback',...clientTimingStub,savedMutation:async()=>null,AbortSignal,useToast:()=>({toast(){}}),useBookingRecovery:()=>({ready:true,recheck:async()=>{}}),cn:()=>'',statusLabel:s=>s,nextJobStop:()=>({label:'Drop-off',address:'Local test',navigation:'dropoff'}),riderShare:j=>j.totalFare,
  fetch:async(_,options)=>{bodies.push(JSON.parse(options.body));return new Promise(done=>resolve=done);},loadStatsThroughReload:async()=>{},pickupCodeFeedback:message=>message};
  globals.validRoutePoint=point=>Number.isFinite(point?.lat)&&Number.isFinite(point?.lng);
  for(const name of ['Button','Card','CardContent','Stat','CheckCircle2','CircleDot','Users','Package','Navigation','Wallet','ChevronDown','PaymentCard','JobRouteMap','ReleaseBooking','PickupProgress','PickupQrScanner','TrackingTicketCard','Phone','Label','KeyRound','Input','ProofCapture','ShieldCheck','Loader2'])globals[name]=name;
- const module=load(file,{'react/jsx-runtime':runtime},globals,constants+'\nexport '+fn.getText(ast));
- const render=()=>{index=0;return module.ActiveJobFlow({job:record,connected:true,connectionReady:true,onUpdated(booking){updates.push(booking);if(applyUpdates)record=booking;},onClose(){},onDraftChange(){}});};
+ const helpers=ast.statements.filter(s=>ts.isFunctionDeclaration(s)&&['activeJobStatusLabel','compactAddress'].includes(s.name.text)).map(s=>s.getText(ast)).join('\n');
+ const module=load(file,{'react/jsx-runtime':runtime},globals,constants+'\n'+helpers+'\nexport '+fn.getText(ast));
+ const render=()=>{index=0;return module.ActiveJobFlow({job:record,pickupStage,onPickupStageChange(stage){pickupStage=stage;},riderAtDropoff,onDropoffArrival(){riderAtDropoff=true;},connected:true,connectionReady:true,onUpdated(booking){updates.push(booking);if(applyUpdates)record=booking;},onClose(){},onDraftChange(){}});};
  return{render,find:(type,label)=>nodes(render()).find(n=>n.type===type&&(!label||text(n).trim()===label)),complete:()=>nodes(render()).find(n=>n.type==='Button'&&text(n).trim()==='Complete ride'),payment:()=>nodes(render()).find(n=>n.type==='PaymentCard'),get requests(){return bodies.length;},bodies,updates,finish(response=Response.json({booking:{...paid,status:'DELIVERED'}})){resolve(response);}};
 }
 
@@ -52,7 +53,13 @@ const acceptedRide = { ...base, status: 'ACCEPTED', customerPickupConfirmedAt: n
 
 test('manually entered six-digit pickup code preserves its leading zero', async () => {
  const h = flow(acceptedRide, { applyUpdates: true });
- h.find('PickupProgress').props.onArrivalChange(true);
+ const currentStep = () => nodes(h.render()).find(node => node.type === 'li' && node.props['aria-current'] === 'step');
+ assert.equal(text(currentStep()).trim(), 'ACCEPTED');
+ h.find('PickupProgress').props.onStageChange('HEADING');
+ assert.equal(text(currentStep()).trim(), 'Heading to pickup');
+ h.find('PickupProgress').props.onStageChange('ARRIVED');
+ assert.equal(text(currentStep()).trim(), 'Arrived at pickup');
+ assert.equal(h.find('JobRouteMap').props.hideRouteTools, true);
  assert(h.find('PickupQrScanner'));
  assert.equal(h.find('Button', 'Verify code'), undefined);
  h.find('Button', 'Enter 6-digit code').props.onClick();
@@ -63,15 +70,17 @@ test('manually entered six-digit pickup code preserves its leading zero', async 
  h.find('Input').props.onChange({ target: { value: '012345' } });
  const verification = h.find('Button', 'Verify code').props.onClick();
  assert.deepEqual(h.bodies, [{ status: 'PICKED_UP', otp: '012345' }]);
+ assert.equal(text(currentStep()).trim(), 'Arrived at pickup');
  h.finish(Response.json({ booking: { ...acceptedRide, status: 'PICKED_UP' } }));
  await verification;
  assert.equal(h.updates.length, 1);
+ assert.equal(text(currentStep()).trim(), 'Pickup code verified');
  assert(h.find('CustomerConfirmationChecklist'));
 });
 
 test('QR submits the scanned code once and advances only after successful verification', async () => {
  const h = flow(acceptedRide, { applyUpdates: true });
- h.find('PickupProgress').props.onArrivalChange(true);
+ h.find('PickupProgress').props.onStageChange('ARRIVED');
  h.find('Button', 'Enter 6-digit code').props.onClick();
  h.find('Input').props.onChange({ target: { value: '999999' } });
  h.find('Button', 'Use QR instead').props.onClick();
@@ -106,12 +115,31 @@ test('the active map stays visible above the passenger instruction and cash acti
  const map=rendered.findIndex(node=>node.type==='JobRouteMap');
  assert(map>=0&&map<confirmation);
  assert.equal(rendered[map].props.layout,'current');
- assert.match(rendered[confirmation].props.hint,/I’m on board/);
+ assert.match(rendered[confirmation].props.label,/I’m on board/);
  assert(rendered.find(node=>node.props?.className==='rd-payment-panel').props.hidden);
  assert(h.payment().props.actionsDisabled);
  h.payment().props.onPaymentReady(true);
  assert.equal(h.complete(),undefined);
  assert(!h.find('Button','Review customer confirmations'));
+});
+test('ride arrival reveals the passenger prompt while payment remains blocked',()=>{
+ const h=flow({...base,customerDropoffConfirmedAt:null});
+ assert.equal(h.find('CustomerConfirmationChecklist'),undefined);
+ assert(h.payment().props.actionsDisabled);
+ h.find('Button','I’m at drop-off').props.onClick();
+ assert.match(h.find('CustomerConfirmationChecklist').props.label,/I’ve arrived at drop-off/);
+ assert(h.payment().props.actionsDisabled);
+ assert.equal(h.complete(),undefined);
+});
+test('cash received waiting state replaces the review action until payment is ready',()=>{
+ const h=flow();
+ h.payment().props.onCashWaitingChange(true);
+ assert.match(text(h.render()),/Cash received · Waiting for customer confirmation/);
+ assert.equal(h.find('Button','Review payment'),undefined);
+ assert.equal(h.complete(),undefined);
+ h.payment().props.onPaymentReady(true);
+ assert(h.complete());
+ assert.doesNotMatch(text(h.render()),/Waiting for customer confirmation/);
 });
 test('shared payment policy preserves delivery cash walls and validates online readiness',()=>{
  assert.match(policy.deliveryCashCompletionError({...base,type:'DELIVERY'}),/drop-off/);assert.equal(policy.deliveryCashCompletionError({...paid,type:'DELIVERY'}),null);assert(policy.completionPaymentError({...base,paymentMethod:'DEMO_GCASH'}));assert.equal(policy.completionPaymentError({...base,paymentMethod:'DEMO_GCASH',paymentStatus:'PAID'}),null);

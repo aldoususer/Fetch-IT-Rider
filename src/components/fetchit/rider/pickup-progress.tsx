@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useVisiblePoll } from "@/hooks/use-visible-poll";
 import type { PickupProgress as Progress } from "@/lib/pickup-progress";
-export function PickupProgress({ bookingId, disabled = false, onActionFailure, onArrivalChange }: { bookingId: string; disabled?: boolean; onActionFailure?: () => void; onArrivalChange: (arrived: boolean) => void }) {
+export function PickupProgress({ bookingId, disabled = false, onActionFailure, onStageChange }: { bookingId: string; disabled?: boolean; onActionFailure?: () => void; onStageChange: (stage: Progress["stage"] | null) => void }) {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -13,7 +13,10 @@ export function PickupProgress({ bookingId, disabled = false, onActionFailure, o
   const pending = useRef(false);
   const version = useRef(0);
   const arrived = progress?.stage === "ARRIVED";
-  useEffect(() => onArrivalChange(arrived), [arrived, onArrivalChange]);
+  const stage = progress?.stage ?? null;
+  useEffect(() => {
+    if (loaded) onStageChange(stage);
+  }, [loaded, stage, onStageChange]);
   async function refresh(signal?: AbortSignal) {
     if (pending.current) return;
     const request = ++version.current;
@@ -47,7 +50,7 @@ export function PickupProgress({ bookingId, disabled = false, onActionFailure, o
     finally { pending.current = false; setBusy(false); timing.finish(outcome); }
   }
   return <section className="rd-pickup-progress" aria-label="Pickup progress">
-    <p role="status" className="rd-help">{arrived ? "Arrived at pickup" : progress?.stage === "HEADING" ? "Customer notified you’re on the way." : loaded && !progress ? "Pickup status changed. Check the booking again." : !progress && !error ? "Checking pickup status…" : ""}</p>
+    {!progress && !error && <p role="status" className="rd-help">{loaded ? "Pickup status changed. Refresh this job." : "Checking pickup status…"}</p>}
     {progress && !arrived && <div className="rd-action-row">
       <Button type="button" className="rd-service-action" disabled={busy || disabled} onClick={() => void confirm("ARRIVED")}>{busy ? "Updating pickup…" : "I’ve arrived at pickup"}</Button>
       {progress.stage === "ACCEPTED" && <Button type="button" variant="outline" className="rd-heading-action" disabled={busy || disabled} onClick={() => void confirm("HEADING")}>On my way</Button>}

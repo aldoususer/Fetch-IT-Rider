@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { ChevronDown, LocateFixed, Maximize2, Minimize2 } from 'lucide-react';
 
 type Fix = RoutePoint & { accuracy: number; at: number };
-export function JobRouteMap({ pickup, dropoff, navigation = 'pickup', bookingId, stage = 'PENDING', vehicleClass = 'SEDAN', layout = 'preview' }: { pickup: RoutePoint; dropoff: RoutePoint; navigation?: 'pickup' | 'dropoff' | 'none'; bookingId?: string; stage?: string; vehicleClass?: string; layout?: 'preview' | 'current' }) {
+export function JobRouteMap({ pickup, dropoff, navigation = 'pickup', bookingId, stage = 'PENDING', vehicleClass = 'SEDAN', layout = 'preview', hideRouteTools = false }: { pickup: RoutePoint; dropoff: RoutePoint; navigation?: 'pickup' | 'dropoff' | 'none'; bookingId?: string; stage?: string; vehicleClass?: string; layout?: 'preview' | 'current'; hideRouteTools?: boolean }) {
   const container = useRef<HTMLDivElement>(null);
   const routingAvailable = useAppStore(state => !!state.user?.roadRouting);
   const [road, setRoad] = useState<{ leg: string; route: RoadRoute | null; alternative?: RoadRoute | null; onCompare?: () => void } | null>(null);
@@ -35,7 +35,7 @@ export function JobRouteMap({ pickup, dropoff, navigation = 'pickup', bookingId,
   const activeRoute = road?.leg === navigation ? road.route : null;
   const activeJob = !!bookingId && navigation !== 'none' && ['ACCEPTED', 'PICKED_UP', 'IN_TRANSIT'].includes(stage);
   const canLoadRoute = activeJob && routingAvailable;
-  const activeAlternative = canLoadRoute && road?.leg === navigation ? road.alternative : null;
+  const activeAlternative = canLoadRoute && !hideRouteTools && road?.leg === navigation ? road.alternative : null;
   const current = layout === 'current';
   const map = useRiderJobMap(container, pickup, dropoff, canLoadRoute ? activeRoute : null, fresh, valid, activeAlternative, activeAlternative ? road?.onCompare : undefined, !current, activeJob);
   const mapLoaded = map.state === 'google' || map.state === 'standard';
@@ -72,7 +72,7 @@ export function JobRouteMap({ pickup, dropoff, navigation = 'pickup', bookingId,
         </div>}
         {current && map.state === 'error' && <p className="rd-map-message" role="status">Map unavailable. Open Google Maps for directions.</p>}
       </div>
-      {current ? (canLoadRoute || canShowTraffic) && <details ref={routeTools} className="rd-active-route-tools">
+      {current ? (canLoadRoute || canShowTraffic) && <details ref={routeTools} className="rd-active-route-tools" hidden={hideRouteTools}>
         <summary><span>{canLoadRoute ? `Route to ${navigation === 'pickup' ? 'pickup' : 'drop-off'}` : 'Live traffic'}</span><span role="status" className="rd-active-route-status">{summary?.leg === navigation ? summary.text : ''}</span><ChevronDown size={17} aria-hidden="true"/></summary>
         <div>{trafficButton}{routeControls}</div>
       </details> : <>

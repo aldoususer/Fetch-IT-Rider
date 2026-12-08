@@ -25,7 +25,7 @@ export function JobHistorySummary({ job, offline = false, onEarnings }: { job: R
   return <div className="rd-history-summary rd-flow-body">
     <section className="rd-receipt-heading"><p>{time.label === 'Booked' ? 'Booked ' : ''}{formatJobTime(time.value)} · PH time</p><strong>₱{riderEarningsForBooking(job).toFixed(2)}</strong><span>{job.status === 'CANCELLED' ? 'Quoted fare' : 'You earned'}</span></section>
     <dl className="rd-itinerary"><div><dt>Pickup</dt><dd>{job.pickupLabel}</dd></div><div><dt>Drop-off</dt><dd>{job.dropoffLabel}</dd></div></dl>
-    <div className="rd-receipt-facts"><span>{job.type === 'RIDE' ? `${job.passengers ?? 1} passenger(s)` : `${job.cargoWeightKg} kg cargo`}</span><span>{job.distanceKm} km</span></div>
+    <div className="rd-receipt-facts"><span>{job.type === 'RIDE' ? `${job.passengers ?? 1} ${(job.passengers ?? 1) === 1 ? 'passenger' : 'passengers'}` : `${job.cargoWeightKg} kg cargo`}</span><span>{job.distanceKm} km</span></div>
     <details className="rd-details"><summary>Payment record<ChevronDown size={16} aria-hidden="true"/></summary><PaymentCard embedded bookingId={job.id} role="RIDER" summaryOnly readOnly={offline}/></details>
     <details className="rd-details" onToggle={event => setRouteOpen(event.currentTarget.open)}><summary>Route details<ChevronDown size={16} aria-hidden="true"/></summary>{routeOpen && <JobRouteMap pickup={{lat:job.pickupLat,lng:job.pickupLng}} dropoff={{lat:job.dropoffLat,lng:job.dropoffLng}} navigation="none"/>}</details>
     <p className="rd-help"><a href={`mailto:fetchitsupport@gmail.com?subject=${encodeURIComponent(`Booking review · ${job.refCode}`)}`}>Get help with this booking</a></p>
