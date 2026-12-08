@@ -322,6 +322,7 @@ model StaffResource {
 }
 
 model Booking {
+  routeChanges BookingRouteChange[]
   dispatch AutoDispatch?
   id                  String        @id @default(cuid())
   refCode             String        @unique
@@ -805,6 +806,29 @@ model RiderPresence {
   user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([isOnline, locationAt])
+}
+
+model BookingRouteChange {
+  id                 String   @id
+  bookingId          String
+  riderId            String
+  leg                String
+  status             String   @default("PENDING")
+  previousFareCents  Int
+  fareCents          Int
+  previousDistanceKm Float
+  distanceKm         Float
+  remainingMeters    Int
+  currentRoute       Json
+  route              Json
+  fareBreakdown      Json?
+  priorRouteId       String?
+  expiresAt          DateTime
+  createdAt          DateTime @default(now())
+  decidedAt          DateTime?
+  booking            Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId, leg, status, createdAt])
 }
 
 model BookingEvent {

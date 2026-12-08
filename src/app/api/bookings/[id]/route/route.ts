@@ -9,7 +9,10 @@ import { riderCanTakeBooking, approvalCoversRoute, liveApprovalWhere } from '@/l
 import { requestHasExpired } from '@/lib/job-expiry';
 import { limitRequests, withRequestLog } from '@/lib/request-guard';
 import { roadRoute } from '@/lib/road-routing-service';
-import { RoutingError, type RoadRoute } from '@/lib/road-routing';
+import { routeProgress, RoutingError, type RoadRoute } from '@/lib/road-routing';
+import { canRepriceRoute, latestRouteChanges } from '@/lib/route-change-store';
+import { routeChangeLeg } from '@/lib/route-change-types';
+import { quoteRouteChange } from '@/lib/route-change-quote';
 
 export const runtime = 'nodejs';
 async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -36,13 +39,22 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
     }
     if (!preview && !['ACCEPTED', 'PICKED_UP', 'IN_TRANSIT'].includes(booking.status)) throw new RiderError('Navigation is available only for current jobs.', 409);
     await limitRequests('rider:road-route', session.uid, 15, 60000);
+    const leg = !preview ? routeChangeLeg(booking.status) : null;
+    const [latest, approved] = leg ? await latestRouteChanges(db, booking, leg) : [null, null];
+    if (latest?.status === 'PENDING' && latest.expiresAt.getTime() > Date.now())
+      return NextResponse.json({ route: latest.currentRoute, alternative: null, approvedId: approved?.id ?? null, destination: leg, approximate: true });
     let start = { lat: booking.pickupLat, lng: booking.pickupLng };
     let finish = { lat: booking.dropoffLat, lng: booking.dropoffLng };
+    let fix: { lat: number; lng: number; at: number; accuracy: number } | null = null;
     if (!preview) {
       const presence = await db.riderPresence.findUnique({ where: { userId: session.uid } });
       const age = presence?.locationAt ? Date.now() - presence.locationAt.getTime() : Infinity;
-      if (presence?.lat == null || presence.lng == null || age > 30000 || age < -5000) throw new RoutingError('ROUTE_LOCATION', 'Turn on location sharing and wait for a fresh location to start directions.', 422);
+      if (presence?.lat == null || presence.lng == null || age > 30000 || age < -5000) {
+        if (approved) return NextResponse.json({ route: approved.route, alternative: null, approvedId: approved.id, destination: leg, approximate: true });
+        throw new RoutingError('ROUTE_LOCATION', 'Turn on location sharing and wait for a fresh location to start directions.', 422);
+      }
       start = { lat: presence.lat, lng: presence.lng };
+      fix = { ...start, at: presence.locationAt!.getTime(), accuracy: presence.locationAccuracy ?? 75 };
       if (booking.status === 'ACCEPTED') finish = { lat: booking.pickupLat, lng: booking.pickupLng };
     }
     const { alternative: candidate, ...route } = await timeBooking("routing.total", async () => {
@@ -68,7 +80,21 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
     const sameDestination = current && (current.status === booking.status ||
       booking.status === 'PICKED_UP' && current.status === 'IN_TRANSIT');
     if (!current || !sameDestination || current.riderId !== booking.riderId || (preview && requestHasExpired(booking, new Date()))) throw new RiderError('Booking changed. Refresh the job before loading directions.', 409);
-    return NextResponse.json({ route, alternative: preview ? null : alternative ?? null, destination: preview ? 'preview' : booking.status === 'ACCEPTED' ? 'pickup' : 'dropoff', approximate: true });
+    if (!leg) return NextResponse.json({ route, alternative: null, destination: 'preview', approximate: true });
+    const selected = approved ? approved.route as RoadRoute : route;
+    const progress = approved && fix ? routeProgress(selected, fix) : null;
+    const remaining = approved ? progress && !progress.offRoute ? progress.remainingMeters : null : route.distanceMeters;
+    if (approved) {
+      const samePath = (candidate: RoadRoute) => {
+        const previous = selected.coordinates;
+        const offset = previous.length - candidate.coordinates.length;
+        return offset >= 0 && candidate.coordinates.every(([lng, lat], i) =>
+          Math.abs(previous[i + offset][0] - lng) < 0.00001 && Math.abs(previous[i + offset][1] - lat) < 0.00001);
+      };
+      alternative = [route, alternative].find((path): path is RoadRoute => !!path && !samePath(path));
+    }
+    const quote = alternative ? await quoteRouteChange(booking, leg, selected, alternative, remaining, approved?.id ?? null, await canRepriceRoute(db, booking, leg)) : null;
+    return NextResponse.json({ route: selected, alternative: alternative ?? null, quote, approvedId: approved?.id ?? null, destination: leg, approximate: true });
   } catch (error) {
     if (error instanceof RoutingError) return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
     if (error && typeof error === 'object' && 'retryAfter' in error) throw error;

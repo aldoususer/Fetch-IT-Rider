@@ -7,7 +7,7 @@ function compile(file,imports){imports={"@/lib/booking-telemetry":timingStub,"@/
 const expiry=compile('src/lib/job-expiry.ts',{});
 class RiderError extends Error {constructor(message,status){super(message);this.status=status;}}
 class RoutingError extends RiderError {constructor(code,message,status=503){super(message,status);this.code=code;}}
-function handler(booking,current=booking,{route,providerError,covers=()=>true}={}){const requests=[];let reads=0;const imports={
+function handler(booking,current=booking,{route,providerError,covers=()=>true,routeChanges=[null,null]}={}){const requests=[];let reads=0;const imports={
  'next/server':{NextResponse:{json:(body,options)=>Response.json(body,options)}},
  '@/lib/db':{db:{booking:{findUnique:async()=>reads++?current:booking},riderPresence:{findUnique:async()=>({lat:16.02,lng:120.23,locationAt:new Date()})},riderServiceApproval:{findFirst:async()=>({})}}},
  '@/lib/session':{getSession:async()=>({uid:'rider-a'})},
@@ -17,6 +17,9 @@ function handler(booking,current=booking,{route,providerError,covers=()=>true}={
  '@/lib/request-guard':{limitRequests:async()=>{},withRequestLog:(_,fn)=>fn},
  '@/lib/road-routing-service':{roadRoute:async(...args)=>{requests.push(!!args[5]);if(args[5]&&providerError)throw providerError;return route??{source:'openrouteservice',coordinates:[]};}},
  '@/lib/road-routing':{RoutingError},
+ '@/lib/route-change-store':{latestRouteChanges:async()=>routeChanges,canRepriceRoute:async()=>false},
+ '@/lib/route-change-types':{routeChangeLeg:status=>status==='ACCEPTED'?'pickup':['PICKED_UP','IN_TRANSIT'].includes(status)?'dropoff':null},
+ '@/lib/route-change-quote':{quoteRouteChange:async()=>({token:'server-quote'})},
  };const api=compile('src/app/api/bookings/[id]/route/route.ts',imports);return{run:()=>api.POST({headers:new Headers({Origin:'https://rider.test',Host:'rider.test'})},{params:Promise.resolve({id:'job-a'})}),requests,get providerCalls(){return requests.length;}};}
 const booking=(status)=>({status,riderId:'rider-a',type:'RIDE',vehicleClass:'SEDAN',createdAt:new Date(Date.now()-11*60000),scheduledAt:null,pickedUpAt:null,paymentMethod:'CASH',paymentStatus:'UNPAID',customerPaidAt:null,riderReceivedAt:null,pickupLat:16.02,pickupLng:120.23,dropoffLat:16.04,dropoffLng:120.33,excludedRiderIds:[]});
 test('expired requests assigned to the current rider cannot consume routing allowance',async()=>{for(const status of ['PENDING','MATCHED']){const h=handler(booking(status));const response=await h.run();assert.equal(response.status,409);assert.match((await response.json()).error,/expired/);assert.equal(h.providerCalls,0);}});
@@ -51,8 +54,19 @@ test('main directions remain available if the provider rejects the alternate req
   const h = handler(active, active, { route, providerError: new RoutingError('ROUTE_ALTERNATIVE_UNAVAILABLE', 'unsupported') });
   const response = await h.run();
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { route, alternative: null, destination: 'pickup', approximate: true });
+  assert.deepEqual(await response.json(), { route, alternative: null, quote: null, approvedId: null, destination: 'pickup', approximate: true });
   assert.deepEqual(h.requests, [true, false]);
+});
+
+test('a pending alternate request keeps the agreed route without calling the provider', async () => {
+  const current = { coordinates: directPath };
+  const proposed = { coordinates: alternatePath };
+  const active = booking('IN_TRANSIT');
+  const h = handler(active, active, { routeChanges: [{status:'PENDING',expiresAt:new Date(Date.now()+10000),route:proposed,currentRoute:current},null] });
+  const result = await (await h.run()).json();
+  assert.deepEqual(result.route,current);
+  assert.equal(result.alternative,null);
+  assert.equal(h.providerCalls,0);
 });
 
 test('routing drops duplicate or invalid alternatives while preserving the primary route', () => {
