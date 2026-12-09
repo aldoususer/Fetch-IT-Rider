@@ -56,8 +56,8 @@ test('ride and delivery workers both count all completed jobs for the Philippine
   const counts = (type, count) => Array.from({ length: count }, () => ({
     type, status: 'DELIVERED', deliveredAt: new Date(now),
   }));
-  const runOffer = async (type, firstHistory, secondHistory) => {
-    const booking = { id: 'job', type, status: 'PENDING', paymentMethod: 'CASH',
+  const runOffer = async (type, firstHistory, secondHistory, roadRoute) => {
+    const booking = { id: 'job', type, status: 'PENDING', paymentMethod: 'CASH', updatedAt: new Date(now),
       pickupLat: fix().lat, pickupLng: fix().lng, vehicleClass: 'SEDAN', excludedRiderIds: [] };
     const dispatch = { phase: 'SEARCHING', workerToken: 'worker', workerUntil: new Date(now + 60000), attempts: 0 };
     let offered;
@@ -88,14 +88,14 @@ test('ride and delivery workers both count all completed jobs for the Philippine
       } },
     };
     const worker = load('src/lib/automatching.ts', {
-      'node:crypto': require('node:crypto'), './eta-policy': {}, './road-routing': roads,
+      'node:crypto': require('node:crypto'), './eta-policy': { planningTravelSeconds: (_, duration) => duration }, './road-routing': roads,
       './matching-policy': policy, './rider-eligibility': { liveApprovalWhere: () => ({}), approvalCoversRoute: () => true },
       './platform-policy': { defaultPlatformSettings: () => ({
         automatchingEnabled: true, matchingRadiusKm: 5, matchingMaxOffers: 3, matchingOfferSeconds: 45,
       }) },
       './job-expiry': { requestHasExpired: () => false }, './rider-cancellation-policy': { cancellationDay },
-      './road-routing-service': { routingEnabled: () => false }, './dispatch': { reserveAvailableRider: async () => {} },
-      './booking-events': { recordBookingEvent: async () => {} }, './rider-push-tasks': {},
+      './road-routing-service': { routingEnabled: () => !!roadRoute, roadRoute }, './dispatch': { reserveAvailableRider: async () => {} },
+      './booking-events': { recordBookingEvent: async () => {} }, './rider-push-tasks': { queueRiderPushTask: async () => {} },
     });
     await worker.advanceAutomaticMatching(db, booking.id, dispatch.workerToken);
     return offered;
@@ -108,6 +108,16 @@ test('ride and delivery workers both count all completed jobs for the Philippine
   const second = [...counts('RIDE', 4), ...counts('DELIVERY', 5)];
   assert.equal(await runOffer('RIDE', first, second), 'second');
   assert.equal(await runOffer('DELIVERY', first, second), 'second');
+
+  let lookups = 0;
+  const invalidRoute = async () => {
+    lookups++;
+    // The shared provider lease rejects a duplicate request as temporarily busy.
+    const code = lookups === 1 ? 'ROUTE_SNAP' : 'ROUTE_BUSY';
+    throw Object.assign(new Error(code), { code });
+  };
+  assert.equal(await runOffer('RIDE', first, second, invalidRoute), undefined);
+  assert.equal(lookups, 1);
 });
 
 class RiderError extends Error{constructor(message,status=400){super(message);this.status=status;}}
