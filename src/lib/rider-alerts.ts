@@ -55,7 +55,7 @@ export function advanceRiderAlerts(previous: AlertState | null, snapshot: AlertS
       if (!previous.available.includes(job.id) && Date.parse(job.createdAt) > Date.parse(previous.startedAt) && !future)
         add(job, 'new', job.type === 'RIDE' ? 'New ride request' : 'New delivery request', 'Review the route and fare before accepting.');
       if (job.status === 'MATCHED' && previous.statuses[job.id] !== 'MATCHED' && Date.parse(job.updatedAt) > Date.parse(previous.checkedAt))
-        add(job, `offer:${job.updatedAt}`, 'A job was offered to you', 'Review this offer before it expires.');
+        add(job, `offer:${job.updatedAt}`, job.type === 'RIDE' ? 'New ride offer' : 'New delivery offer', 'Tap to review the pickup and fare.');
       if (future && scheduled - now <= 10 * 60_000 && previous.available.includes(job.id))
         add(job, `soon:${job.scheduledAt}`, 'Scheduled pickup soon', 'Pickup is within 10 minutes. This is an open request; acceptance opens at pickup time.');
       if (Number.isFinite(scheduled) && scheduled <= now && scheduled > Date.parse(previous.checkedAt) && previous.available.includes(job.id))

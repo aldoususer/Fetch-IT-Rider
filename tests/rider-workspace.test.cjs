@@ -87,7 +87,8 @@ test('cash activity splits confirmed cash into rider earnings and saved fees wit
   'next/server': { NextResponse: Response },
   '@/lib/rider-cash-fees': cashFees,
   '@/lib/rider-access': { getRiderSession: async () => session },
-  '@/lib/rider-fee-xendit': { isRiderFeeTestEnabled: () => false },
+  '@/lib/rider-fee-xendit': { isRiderFeeTestEnabled: () => false, riderFeeLiveEnabled: () => false, riderFeeLiveKey: () => null },
+  '@/lib/rider-fee-live-checkout': {},
   '@/lib/rider-fee-xendit-ledger': {},
   '@/lib/db': { db: { $transaction: (fn, options) => { assert.equal(options.isolationLevel, 'RepeatableRead'); return fn(tx); } } },
  }, { Response });

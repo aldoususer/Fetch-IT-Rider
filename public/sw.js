@@ -1,7 +1,7 @@
 // Keep a public offline page and static assets available without storing session
 // responses or job data in the service worker cache.
 
-const CACHE_VERSION = "fetchit-rider-background-v7";
+const CACHE_VERSION = "fetchit-rider-background-v8";
 const APP_SHELL = [
   "/offline.html",
   "/manifest.webmanifest",
@@ -110,9 +110,19 @@ self.addEventListener('push', event => {
     if (typeof data.expiresAt === 'number' && data.expiresAt <= Date.now()) return;
     await riderAccountWrite;
     if (await riderPushAccount(false) !== data.customerId) return;
-    await self.registration.showNotification(data.title, { body: typeof data.body === 'string' ? data.body.slice(0,500) : 'Open Fetch-It Rider to view this update.',
-      icon:'/rider-icon-192.png', badge:'/rider-favicon-32.png', tag:data.id,
-      data:{riderId:data.customerId, bookingId:safeRiderPushUrl(data.url).searchParams.get('job')} });
+    const offer = data.kind === 'offer' || typeof data.expiresAt === 'number' || data.title === 'A job was offered to you';
+    const tag = offer ? 'fetchit-current-offer' : data.id;
+    const expiresAt = typeof data.expiresAt === 'number' ? data.expiresAt : null;
+    if (offer && expiresAt) {
+      const existing = (await self.registration.getNotifications()).find(notification => notification.tag === tag);
+      if (existing?.data?.riderId === data.customerId && existing.data.expiresAt > expiresAt) return;
+    }
+    const title = offer ? (data.category === 'RIDE' ? 'New ride offer' : 'New delivery offer') : data.title;
+    const body = offer ? 'Tap to review the pickup and fare.'
+      : typeof data.body === 'string' ? data.body.slice(0,500) : 'Open Fetch-It Rider to view this update.';
+    await self.registration.showNotification(title, { body,
+      icon:'/rider-icon-192.png', badge:'/rider-favicon-32.png', tag,
+      data:{riderId:data.customerId, bookingId:safeRiderPushUrl(data.url).searchParams.get('job'), expiresAt, offer} });
     for (const client of await self.clients.matchAll({type:'window',includeUncontrolled:true})) {
       if (new URL(client.url).origin === self.location.origin) client.postMessage({type:'FETCHIT_RIDER_PUSH',riderId:data.customerId});
     }
@@ -123,11 +133,19 @@ self.addEventListener('notificationclick', event => {
   event.waitUntil((async () => {
     await riderAccountWrite;
     const owner = await riderPushAccount(false), data = event.notification.data;
-    const id = owner && owner === data?.riderId && typeof data.bookingId === 'string' && data.bookingId.length <= 100 ? data.bookingId : null;
-    const target = new URL('/',self.location.origin); if (id) target.searchParams.set('job',id);
+    const sameOwner = owner && owner === data?.riderId;
+    const expired = sameOwner && data.offer && data.expiresAt && data.expiresAt <= Date.now();
+    const id = sameOwner && !expired && typeof data.bookingId === 'string' && data.bookingId.length <= 100 ? data.bookingId : null;
+    const target = new URL('/',self.location.origin);
+    if (id) target.searchParams.set('job',id);
+    if (expired) target.searchParams.set('tab','available');
     const windows = await self.clients.matchAll({type:'window',includeUncontrolled:true});
     const current = windows.find(client => new URL(client.url).origin === self.location.origin);
-    if (current) { if (id) current.postMessage({type:'RIDER_NOTIFICATION',bookingId:id}); return current.focus(); }
+    if (current) {
+      if (id) current.postMessage({type:'RIDER_NOTIFICATION',bookingId:id});
+      if (expired) current.postMessage({type:'RIDER_OFFER_EXPIRED'});
+      return current.focus();
+    }
     return self.clients.openWindow(target.href);
   })());
 });

@@ -59,6 +59,7 @@ export async function deliverPendingNotifications(bookingId?: string) {
         const startedAt = Date.now();
         await webpush.sendNotification({ endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } }, JSON.stringify({
           ...(riderExpiry ? { expiresAt: riderExpiry.getTime() } : {}),
+          ...(notification.sourceId.startsWith('rider:assigned:') ? { kind: 'offer' } : {}),
           id, recipientRole: notification.customer.role, customerId: notification.customerId, category: notification.category, title: notification.title,
           // Support replies can contain sensitive information; keep it off the
           // lock screen. Full text is available only in the signed-in inbox.

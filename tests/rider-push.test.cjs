@@ -49,3 +49,25 @@ test('offline and failed rechecks keep actions blocked and resume only after suc
 test('a response from before a connection change is discarded',async()=>{const h=recoveryHarness();let release;h.setReply(()=>new Promise(resolve=>{release=resolve;}));h.render();await h.flush();h.setConnected(false);release(Response.json({booking:{id:'b',status:'ACCEPTED'}}));await h.flush();assert.equal(h.bookings.length,0);assert.equal(h.render().ready,false);});
 
 test('delayed delivery of an expired offer never shows an actionable job notification',async()=>{const h=workerHarness();await h.dispatch('push',{data:{json:()=>({...notice,expiresAt:Date.now()-1000})}});assert.equal(h.shown.length,0);});
+
+test('new offers replace the previous Android notification and keep the service clear', async () => {
+  const h = workerHarness();
+  const expiry = Date.now() + 20_000;
+  const offer = { ...notice, kind: 'offer', expiresAt: expiry };
+  await h.dispatch('push', { data: { json: () => offer } });
+  await h.dispatch('push', { data: { json: () => ({ ...offer, id: 'newer', category: 'RIDE', expiresAt: expiry + 1 }) } });
+  await h.dispatch('push', { data: { json: () => offer } });
+  assert.equal(h.visible.size, 1);
+  assert.equal(h.shown.length, 2);
+  assert.equal(h.shown.at(-1).title, 'New ride offer');
+  assert.equal(h.shown.at(-1).body, 'Tap to review the pickup and fare.');
+});
+
+test('a previously displayed offer that has expired opens the job requests list', async () => {
+  const h = workerHarness();
+  await h.dispatch('push', { data: { json: () => ({ ...notice, kind: 'offer', expiresAt: Date.now() + 20_000 }) } });
+  const notification = h.shown[0];
+  notification.data.expiresAt = Date.now() - 1;
+  await h.dispatch('notificationclick', { notification });
+  assert.equal(h.opened[0], 'https://rider.test/?tab=available');
+});

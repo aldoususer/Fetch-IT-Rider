@@ -20,8 +20,8 @@ function openRequest(booking: Booking, now = new Date()) {
 }
 export function riderPushText(kind: Kind, booking: Pick<Booking, 'type' | 'scheduledAt' | 'refCode'>, now = new Date()) {
   const scheduled = !!booking.scheduledAt && booking.scheduledAt > now;
-  const title = kind === 'CANCELLED' ? 'Booking cancelled' : kind === 'ASSIGNED' ? 'A job was offered to you' : scheduled ? 'New scheduled request' : booking.type === 'RIDE' ? 'New ride request' : 'New delivery request';
-  const body = kind === 'CANCELLED' ? 'This booking has ended. Do not continue to pickup.' : kind === 'ASSIGNED' ? 'Review the offer before it expires.' : scheduled ? 'Review the pickup time. Acceptance opens when pickup is due.' : 'Open Fetch-It to check the route, fare and current availability.';
+  const title = kind === 'CANCELLED' ? 'Booking cancelled' : kind === 'ASSIGNED' ? (booking.type === 'RIDE' ? 'New ride offer' : 'New delivery offer') : scheduled ? 'New scheduled request' : booking.type === 'RIDE' ? 'New ride request' : 'New delivery request';
+  const body = kind === 'CANCELLED' ? 'This booking has ended. Do not continue to pickup.' : kind === 'ASSIGNED' ? 'Tap to review the pickup and fare.' : scheduled ? 'Review the pickup time. Acceptance opens when pickup is due.' : 'Open Fetch-It to check the route, fare and current availability.';
   return { title, body: booking.refCode + ' · ' + body };
 }
 type PushBooking = Booking & { dispatch: { phase: string } | null };

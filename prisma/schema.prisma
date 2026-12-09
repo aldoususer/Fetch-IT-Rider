@@ -148,6 +148,7 @@ model User {
   riderApprovals   RiderServiceApproval[]
   feeRemittances   RiderFeeRemittance[]
   riderFeeTestCheckouts RiderFeeXenditTestCheckout[]
+  xenditFeeCheckouts RiderFeeXenditCheckout[]
   bookingEvents    BookingEvent[]
   supportMessages  SupportMessage[]
   adminAudits      AdminAudit[]
@@ -756,6 +757,19 @@ model AutoDispatch {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@index([phase, nextAt, workerUntil])
+}
+
+model RiderFeeXenditCheckout {
+  id                String   @id
+  riderId           String
+  amountCents       Int
+  providerSessionId String   @unique
+  providerPaymentId String?  @unique
+  status            String
+  createdAt         DateTime @default(now())
+  expiresAt         DateTime
+  paidAt            DateTime?
+  rider             User     @relation(fields: [riderId], references: [id], onDelete: Restrict)
 }
 
 model RiderFeeXenditTestCheckout {

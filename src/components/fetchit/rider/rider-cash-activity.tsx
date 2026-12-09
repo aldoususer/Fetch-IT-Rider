@@ -6,11 +6,11 @@ import { useVisiblePoll } from "@/hooks/use-visible-poll";
 import { Button } from "@/components/ui/button";
 import type { RiderCashActivityData } from "@/lib/rider-cash-fees";
 import type { RiderFeeTestActivity } from "@/lib/rider-fee-xendit-ledger";
-import { RiderFeeTestPayment } from "./rider-fee-test-payment";
+import { RiderFeePayment } from "./rider-fee-test-payment";
 
 const pesos = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" });
 const time = new Intl.DateTimeFormat("en-PH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Manila" });
-type CashActivity = RiderCashActivityData & { test?: RiderFeeTestActivity };
+type CashActivity = RiderCashActivityData & { test?: RiderFeeTestActivity; live?: { enabled: boolean; pendingCents: number | null } };
 
 export function RiderCashActivity({ riderId }: { riderId: string }) {
   const [page, setPage] = useState(1);
@@ -46,7 +46,9 @@ export function RiderCashActivity({ riderId }: { riderId: string }) {
               {totals.credit > 0 && <div><dt>Credit balance</dt><dd>{pesos.format(totals.credit)}</dd></div>}
             </dl>
             {totals.bookingFees > 0 && <progress className="rd-fee-progress" aria-label="Booking fees paid" max={totals.bookingFees} value={Math.min(totals.bookingFees, Math.max(0, totals.remitted))}/>}
-            {totals.test && <RiderFeeTestPayment activity={totals.test} onUpdate={() => setRevision(value => value + 1)} />}
+            {totals.live && (totals.outstanding > 0 || totals.live.pendingCents !== null) &&
+              <RiderFeePayment key="live" live={{ ...totals.live, outstanding: totals.outstanding }} onUpdate={() => setRevision(value => value + 1)} />}
+            {totals.test && <RiderFeePayment key="test" test={totals.test} onUpdate={() => setRevision(value => value + 1)} />}
             {totals.outstanding > 0 && <details className="rd-pay-help">
               <summary>Other ways to pay</summary>
               <p>Contact Fetch-It for payment instructions. Keep your receipt or transfer reference so your payment can be recorded.</p>

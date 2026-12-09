@@ -362,7 +362,10 @@ export function RiderDashboard() {
     const open = (id: unknown) => {
       if (typeof id === 'string' && id.length <= 100) void notificationOpen.current({ bookingId: id }).catch(error => toast({ title: 'Booking unavailable', description: error instanceof Error ? error.message : 'Refresh jobs for current requests.' }));
     };
-    const message = (event: MessageEvent) => { if (event.data?.type === 'RIDER_NOTIFICATION') open(event.data.bookingId); };
+    const message = (event: MessageEvent) => {
+      if (event.data?.type === 'RIDER_NOTIFICATION') open(event.data.bookingId);
+      if (event.data?.type === 'RIDER_OFFER_EXPIRED') toast({ title: 'Offer expired', description: 'Open Job requests to see current offers.' });
+    };
     navigator.serviceWorker?.addEventListener('message', message);
     return () => navigator.serviceWorker?.removeEventListener('message', message);
   }, [user?.id, toast]);
