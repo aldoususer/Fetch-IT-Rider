@@ -30,6 +30,7 @@ function harness({online=true,services=['DELIVERY','RIDE'],rows=[],authorized=tr
   const db={user:{findUnique:async()=>({isBanned:banned,riderProfile:{vehicleClass:'TRICYCLE'},riderPresence:{isOnline:online}})},riderPresence:{updateMany:async()=>{writes++;}},riderServiceApproval:{findMany:async()=>approvals},booking:{findMany:async query=>{queries.push(query);return rows.filter(row=>matches(row,query.where));}}};
   class Clock extends Date {constructor(...args){super(...(args.length?args:[clock]));}}
   const route=load('src/app/api/rider/available/route.ts',{
+    '@/lib/rider-fee-offer-pause': { readRiderFeeOfferPause: async () => null },
     '@/lib/job-expiry':load('src/lib/job-expiry.ts',{}),'@/lib/rider-eligibility':eligibility,'@/lib/dispatch':{expireRiderOffers:async()=>{},dispatchPaymentWhere:{OR:[{paymentMethod:'CASH'},{paymentMethod:{in:['DEMO_GCASH','DEMO_MAYA','DEMO_BANK']},paymentStatus:'PAID'}]}},
     '@/lib/matching-policy': { dispatchSelect: {}, usableMatchingLocation: () => true, availableRequestWhere: riderId => ({ OR: [{status:'PENDING', riderId:null, NOT:{excludedRiderIds:{has:riderId}}},{status:'MATCHED',riderId}] }) },
     '@/lib/rider-cancellation-policy': { offersPaused: () => false },

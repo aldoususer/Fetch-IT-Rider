@@ -12,6 +12,8 @@ import { cancellationDay, offersPaused, pauseMessage } from '@/lib/rider-cancell
 import { riderCancellationSummary } from '@/lib/rider-cancellation';
 import { readCashEarningsByDay } from '@/lib/rider-cash-fees';
 
+import { feeOfferPauseMessage, readRiderFeeOfferPause, takeRiderOfflineForFees } from "@/lib/rider-fee-offer-pause";
+
 export async function GET(request: Request) {
   const session = await getRiderSession();
   if (!session) {
@@ -24,15 +26,18 @@ export async function GET(request: Request) {
     );
   }
 
-  const [active, delivered, rider, dashboard] = await Promise.all([
+  const checkedAt = new Date();
+  const [active, delivered, rider, dashboard, feePause] = await Promise.all([
     db.booking.count({ where: { riderId: session.uid, status: { in: ["ACCEPTED", "PICKED_UP", "IN_TRANSIT"] } } }),
     db.booking.count({ where: { riderId: session.uid, status: "DELIVERED" } }),
     db.user.findUnique({ where: { id: session.uid }, include: { riderProfile: true, riderPresence: true } }),
     new URL(request.url).searchParams.get('dashboard') === '1' ? readDashboard(session.uid) : undefined,
+    readRiderFeeOfferPause(db, session.uid, checkedAt),
   ]);
+  if (feePause && rider?.riderPresence?.isOnline) await takeRiderOfflineForFees(db, session.uid, checkedAt);
   let available = 0;
   const cancellationPaused = offersPaused(rider?.riderPresence);
-  const matchingReady = !cancellationPaused && !!rider?.riderPresence?.isOnline && usableMatchingLocation(rider.riderPresence) && !!await db.customerPushSubscription.findFirst({where:{customerId:session.uid},select:{id:true}});
+  const matchingReady = !feePause && !cancellationPaused && !!rider?.riderPresence?.isOnline && usableMatchingLocation(rider.riderPresence) && !!await db.customerPushSubscription.findFirst({where:{customerId:session.uid},select:{id:true}});
   if (matchingReady && rider?.riderPresence?.isOnline && !rider.isBanned && rider.riderProfile?.vehicleClass) {
     const approvals = await db.riderServiceApproval.findMany({ where: { userId: session.uid, vehicleClass: rider.riderProfile.vehicleClass, ...liveApprovalWhere() } });
     const candidates = await db.booking.findMany({
@@ -52,17 +57,18 @@ export async function GET(request: Request) {
   ]);
   return NextResponse.json({
     activeJobs: active,
-    offeredJobs: await db.booking.count({ where: { riderId: session.uid, status: 'MATCHED', OR: [{ assignmentExpiresAt: null }, { assignmentExpiresAt: { gt: new Date() } }] } }),
+    feePause,
+    offeredJobs: feePause ? 0 : await db.booking.count({ where: { riderId: session.uid, status: 'MATCHED', OR: [{ assignmentExpiresAt: null }, { assignmentExpiresAt: { gt: new Date() } }] } }),
     trackingRequired: !!await db.booking.findFirst({ where: { riderId: session.uid, status: { in: ['ACCEPTED', 'PICKED_UP', 'IN_TRANSIT'] } }, select: { id: true } }),
     matchingReady,
-    matchingPauseReason: cancellationPaused ? pauseMessage(rider!.riderPresence!.offerPausedUntil!) : !usableMatchingLocation(rider?.riderPresence) ? 'New offers paused. Open Rider and refresh your location.' : !matchingReady ? 'New offers paused. Enable notifications on this device.' : null,
+    matchingPauseReason: feePause ? feeOfferPauseMessage : cancellationPaused ? pauseMessage(rider!.riderPresence!.offerPausedUntil!) : !usableMatchingLocation(rider?.riderPresence) ? 'New offers paused. Open Rider and refresh your location.' : !matchingReady ? 'New offers paused. Enable notifications on this device.' : null,
     cancellation: await riderCancellationSummary(db, session.uid, new Date(), rider?.riderPresence ?? null),
     completedJobs: delivered,
     dashboard,
     availableJobs: available,
     rating: rider?.riderProfile?.rating ?? 5.0,
     totalDeliveries: rider?.riderProfile?.totalDeliveries ?? 0,
-    isOnline: rider?.riderPresence?.isOnline ?? false,
+    isOnline: !feePause && (rider?.riderPresence?.isOnline ?? false),
     earnings: Number(earningsResult._sum.totalFare ?? 0),
     demoEarnings: Number(demoEarnings._sum.demoRiderEarnings ?? 0),
     demoPaidOut: Number(demoPaidOut._sum.demoRiderEarnings ?? 0),

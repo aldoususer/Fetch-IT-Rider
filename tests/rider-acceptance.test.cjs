@@ -1,6 +1,6 @@
 const { test } = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript');
-function load(file, imports = {}, globals = {}) {
+function load(file, imports = {}, globals = {}) { const feeGuard = { readRiderFeeOfferPause: async () => null, readRiderFeeOfferPauses: async () => new Map() }; imports = { './rider-fee-offer-pause': feeGuard, '@/lib/rider-fee-offer-pause': feeGuard, ...imports };
   imports = {'./rider-cancellation-policy':require('./helpers/cancellation-policy.cjs'),'./rider-cancellation':{},...imports};
   imports = { "./booking-client-timing": { startBookingTiming: () => ({ headers: {}, response() {}, finish() {} }) }, "./booking-mutation-client": { savedMutation: async () => null }, ...imports };
   const exports = {};

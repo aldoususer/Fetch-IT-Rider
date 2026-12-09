@@ -2,6 +2,7 @@ import { freshPresenceWhere } from './matching-policy';
 import { createHash } from 'node:crypto';
 import type { Booking, Prisma, PrismaClient } from '@prisma/client';
 import { approvalCoversRoute, liveApprovalWhere } from './rider-eligibility';
+import { readRiderFeeOfferPause, readRiderFeeOfferPauses } from "./rider-fee-offer-pause";
 import { requestHasExpired } from './job-expiry';
 
 type Kind = 'NEW_REQUEST' | 'ASSIGNED' | 'CANCELLED';
@@ -48,6 +49,7 @@ export async function riderPushStillRelevant(db: PrismaClient, notification: { s
   const booking = await db.booking.findUnique({ where: { id: notification.bookingId }, include: { dispatch: { select: { phase: true } } } });
   if (!booking || !bookingStillRelevant(booking, kind, notification.customerId)) return false;
   if (kind === 'CANCELLED') return true;
+  if (await readRiderFeeOfferPause(db, notification.customerId)) return false;
   // Recheck current eligibility at send time, without a series of per-field reads.
   const rider = await db.user.findFirst({ where: { ...recipientWhere(booking, kind), id: notification.customerId },
     select: { riderApprovals: approvalSelection(booking) } });
@@ -79,7 +81,9 @@ export async function drainRiderPushTasks(db: PrismaClient, bookingId?: string) 
         const recipients = candidates.filter(candidate => bookingStillRelevant(booking, task.kind, candidate.id) &&
           (task.kind === 'CANCELLED' || candidate.riderApprovals.some(approval => approvalCoversRoute(approval, booking))) &&
           candidate.pushSubscriptions.some(subscription => !candidate.authInvalidBefore || subscription.updatedAt > candidate.authInvalidBefore));
-        if (recipients.length) await db.customerNotification.createMany({ data: recipients.map(candidate => ({
+        const feePauses = task.kind === 'CANCELLED' ? null : await readRiderFeeOfferPauses(db, recipients.map(candidate => candidate.id));
+        const eligible = recipients.filter(candidate => !feePauses?.has(candidate.id));
+        if (eligible.length) await db.customerNotification.createMany({ data: eligible.map(candidate => ({
           sourceId: `rider:${prefix}:${task.id}:${candidate.id}`, customerId: candidate.id,
           bookingId: booking.id, category: booking.type, status: booking.status, ...text, url: '/?job=' + encodeURIComponent(booking.id), createdAt: task.createdAt,
         })), skipDuplicates: true });

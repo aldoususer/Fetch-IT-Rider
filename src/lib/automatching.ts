@@ -8,6 +8,7 @@ import { defaultPlatformSettings, validatePlatformSettings } from './platform-po
 import { requestHasExpired } from './job-expiry';
 import { cancellationDay as philippineDay } from './rider-cancellation-policy';
 import { roadRoute, routingEnabled } from './road-routing-service';
+import { readRiderFeeOfferPauses } from "./rider-fee-offer-pause";
 import { reserveAvailableRider } from './dispatch';
 import { recordBookingEvent } from './booking-events';
 import { queueRiderPushTask } from './rider-push-tasks';
@@ -51,7 +52,8 @@ async function chooseRiders(db: PrismaClient, booking: Booking, radiusKm: number
   } });
   const eligible = riders.filter(rider => (!rider.authInvalidBefore || rider.pushSubscriptions.some(subscription => subscription.updatedAt > rider.authInvalidBefore!)) && rider.riderApprovals.some(approval => approvalCoversRoute(approval, booking)));
   const pickup = { lat: booking.pickupLat, lng: booking.pickupLng };
-  const candidates = shortlistRiders(eligible.map(rider => ({
+  const feePauses = await readRiderFeeOfferPauses(db, eligible.map(rider => rider.id), now);
+  const candidates = shortlistRiders(eligible.filter(rider => !feePauses.has(rider.id)).map(rider => ({
     id: rider.id,
     riderPresence: rider.riderPresence,
     completedBookings: rider._count.bookingsAsRider,

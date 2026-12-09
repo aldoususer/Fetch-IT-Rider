@@ -1,6 +1,5 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { readFareSnapshot } from "./fare-policy";
-import { amountInCents, cashDueForBooking, confirmationsMatch, rewardCoversFare } from "./payment-policy";
+import { calculateCashFeeTotals } from "./rider-cash-fee-calculation";
 import { riderFeeDeadline } from "./rider-fee-deadline";
 import { readRiderFeeTestActivity } from "./rider-fee-xendit-ledger";
 
@@ -20,47 +19,15 @@ function readConfirmedCashBookings(db: Pick<Prisma.TransactionClient, "booking">
   });
 }
 
-function summarizeCashBookings(bookings: Awaited<ReturnType<typeof readConfirmedCashBookings>>) {
-  let collectedCents = 0;
-  let feeCents = 0;
-  let rewardCreditCents = 0;
-  let faresNeedingReview = 0;
-  const charges: { id: string; amountCents: number }[] = [];
-  for (const booking of bookings) {
-    const total = booking.totalFare.toString();
-    const cents = amountInCents(total);
-    const cashDue = cashDueForBooking(total, booking.rewardDiscount);
-    const rewardPaid = booking.type === "RIDE" && rewardCoversFare(booking);
-    if (cents === null || (!rewardPaid && !confirmationsMatch(booking.customerPaidAmount?.toString(), booking.riderReceivedAmount?.toString(), cashDue))) {
-      faresNeedingReview++;
-      continue;
-    }
-    const breakdown = booking.fareBreakdown;
-    const fare = readFareSnapshot(breakdown, total);
-    if (!fare && breakdown && typeof breakdown === "object" && ("pricingVersion" in breakdown || "bookingFee" in breakdown)) {
-      faresNeedingReview++;
-      continue;
-    }
-    const cash = Math.round(cashDue * 100);
-    const transport = cents - Math.round((fare?.bookingFee ?? 0) * 100);
-    collectedCents += cash;
-    const amountCents = Math.max(0, cash - transport);
-    feeCents += amountCents;
-    if (amountCents > 0) charges.push({ id: booking.id, amountCents });
-    rewardCreditCents += Math.max(0, transport - cash);
-  }
-  return { collectedCents, feeCents, rewardCreditCents, faresNeedingReview, charges };
-}
-
 export async function readCashFeeTotals(db: Pick<Prisma.TransactionClient, "booking">, riderId: string) {
-  return summarizeCashBookings(await readConfirmedCashBookings(db, riderId));
+  return calculateCashFeeTotals(await readConfirmedCashBookings(db, riderId));
 }
 
 export async function readCashEarningsByDay(db: Pick<Prisma.TransactionClient, "booking">, riderId: string, days: (CashPeriod & { day: string })[]) {
   if (!days.length) return [];
   const bookings = await readConfirmedCashBookings(db, riderId, { start: days[0].start, end: days[days.length - 1].end });
   return days.map(({ day, start, end }) => {
-    const { collectedCents, feeCents, rewardCreditCents } = summarizeCashBookings(bookings.filter(({ deliveredAt }) => deliveredAt && deliveredAt >= start && deliveredAt < end));
+    const { collectedCents, feeCents, rewardCreditCents } = calculateCashFeeTotals(bookings.filter(({ deliveredAt }) => deliveredAt && deliveredAt >= start && deliveredAt < end));
     return { date: day, earned: (collectedCents - feeCents + rewardCreditCents) / 100 };
   });
 }

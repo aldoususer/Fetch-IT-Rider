@@ -1,7 +1,7 @@
 const { test } = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript');
-function load(file, deps = {}, clock = Date) { const exports = {}; vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports, Date: clock, Math, Set, Promise, process: { env: {} }, require: name => { if (!(name in deps)) throw Error(name); return deps[name]; } }); return exports; }
+function load(file, deps = {}, clock = Date) { const feeGuard = { readRiderFeeOfferPause: async () => null, readRiderFeeOfferPauses: async () => new Map() }; deps = { './rider-fee-offer-pause': feeGuard, '@/lib/rider-fee-offer-pause': feeGuard, ...deps };  const exports = {}; vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports, Date: clock, Math, Set, Promise, process: { env: {} }, require: name => { if (!(name in deps)) throw Error(name); return deps[name]; } }); return exports; }
 const roads = load('src/lib/road-routing.ts'), policy = load('src/lib/matching-policy.ts', { './road-routing': roads }), platform = load('src/lib/platform-policy.ts', { './pricing-defaults': load('src/lib/pricing-defaults.ts') });
-function harness({ status = 'MATCHED', phase = 'OFFERED', attempts = 3, excluded = ['declined'], riders = [], expired = true, type = 'RIDE', clock = Date } = {}) {
+function harness({ status = 'MATCHED', phase = 'OFFERED', attempts = 3, excluded = ['declined'], riders = [], expired = true, type = 'RIDE', clock = Date, feePaused = [] } = {}) {
  const booking = { id: 'booking', vehicleClass: 'SEDAN', type, status, riderId: status === 'MATCHED' ? 'missed' : null, pickupLat: 16.0206, pickupLng: 120.2321, paymentMethod: 'CASH', excludedRiderIds: [...excluded], assignmentExpiresAt: new Date(clock.now() + (expired ? -1000 : 45000)), updatedAt: new clock() };
  const dispatch = { phase, attempts, workerToken: 'worker', workerUntil: new Date(clock.now() + 60000) }, events = [], tasks = [], reservations = [], completionFilters = [];
  const tx = { $queryRaw: async () => [], platformConfig: { findUnique: async () => null }, booking: { findUnique: async () => booking, update: async ({ data }) => Object.assign(booking, data) }, autoDispatch: { findUnique: async () => dispatch, update: async ({ data }) => { for (const [key, value] of Object.entries(data)) dispatch[key] = value?.increment ? dispatch[key] + value.increment : value; return dispatch; } }, riderPresence: { findUnique: async ({ where }) => riders.find(r => r.id === where.userId)?.riderPresence, update: async () => ({}) }, customerPushSubscription: { findFirst: async () => ({ id: 'sub' }) } };
@@ -14,7 +14,10 @@ function harness({ status = 'MATCHED', phase = 'OFFERED', attempts = 3, excluded
     && (!filter.deliveredAt || job.deliveredAt >= filter.deliveredAt.gte && job.deliveredAt < filter.deliveredAt.lt)).length },
   }));
  } } };
- const api = load('src/lib/automatching.ts', { './eta-policy': {}, './road-routing': roads, 'node:crypto': require('node:crypto'), './matching-policy': load('src/lib/matching-policy.ts', { './road-routing': roads }, clock), './rider-eligibility': { liveApprovalWhere: () => ({}), approvalCoversRoute: () => true }, './platform-policy': platform, './job-expiry': { requestHasExpired: () => false }, './rider-cancellation-policy': require('./helpers/cancellation-policy.cjs'), './road-routing-service': { routingEnabled: () => false }, './dispatch': { reserveAvailableRider: async (_, id) => reservations.push(id) }, './booking-events': { recordBookingEvent: async (...args) => events.push(args[3]) }, './rider-push-tasks': { queueRiderPushTask: async (...args) => tasks.push(args) } }, clock);
+ const api = load('src/lib/automatching.ts', { './eta-policy': {}, './road-routing': roads, 'node:crypto': require('node:crypto'), './matching-policy': load('src/lib/matching-policy.ts', { './road-routing': roads }, clock), './rider-eligibility': { liveApprovalWhere: () => ({}), approvalCoversRoute: () => true }, './platform-policy': platform, './job-expiry': { requestHasExpired: () => false }, './rider-cancellation-policy': require('./helpers/cancellation-policy.cjs'), './road-routing-service': { routingEnabled: () => false }, './dispatch': { reserveAvailableRider: async (_, id) => reservations.push(id) }, './booking-events': { recordBookingEvent: async (...args) => events.push(args[3]) }, './rider-push-tasks': { queueRiderPushTask: async (...args) => tasks.push(args) },
+   './rider-fee-offer-pause': { readRiderFeeOfferPauses: async (_db, candidates) =>
+     new Map(candidates.filter(id => feePaused.includes(id)).map(id => [id, { overdueCents: 500 }])) },
+ }, clock);
  return { booking, dispatch, events, tasks, reservations, completionFilters, run: () => api.advanceAutomaticMatching(db, booking.id, 'worker') };
 }
 const rider = id => ({ id, riderPresence: { isOnline: true, lat: 16.0206, lng: 120.2321, locationAt: new Date(), locationAccuracy: 10, onlineAt: new Date(Date.now() - 60000), lastOfferAt: null }, riderApprovals: [{}], pushSubscriptions: [{}] });
@@ -28,6 +31,14 @@ test('an expired offer transfers to another rider for 45 seconds and excludes th
  const h = harness({ attempts: 1, riders: [rider('missed'), rider('next')] }); const start = Date.now(); await h.run(); assert.equal(h.booking.riderId, 'next'); assert.equal(h.booking.status, 'MATCHED'); assert.equal(h.dispatch.phase, 'OFFERED'); assert.deepEqual(h.reservations, ['next']); assert(h.booking.assignmentExpiresAt.getTime() >= start + 45000); assert(h.booking.assignmentExpiresAt.getTime() <= Date.now() + 45000); assert(h.booking.excludedRiderIds.includes('missed'));
 });
 test('unexpired offers and cancelled jobs cannot be reassigned', async () => { const waiting = harness({ expired: false }), cancelled = harness({ status: 'CANCELLED' }); await waiting.run(); await cancelled.run(); assert.equal(waiting.booking.riderId, 'missed'); assert.equal(waiting.tasks.length, 0); assert.equal(cancelled.dispatch.phase, 'DONE'); assert.equal(cancelled.tasks.length, 0); });
+test('the matching shortlist skips overdue riders even while their presence still shows online', async () => {
+ const closest = rider('overdue'), next = rider('next');
+ next.riderPresence.lng += .01;
+ const h = harness({ status: 'PENDING', phase: 'SEARCHING', attempts: 0, riders: [closest, next], feePaused: ['overdue'] });
+ await h.run();
+ assert.equal(h.booking.riderId, 'next');
+ assert.deepEqual(h.reservations, ['next']);
+});
 test('offers rank by completions of their own service since Philippine midnight', async () => {
  async function offer(type, time) {
   const timestamp = Date.parse(time);
@@ -71,4 +82,18 @@ test('late open-request pushes are suppressed for excluded riders but allowed fo
  const db = { booking: { findUnique: async () => booking }, user: { findFirst: async () => { eligibilityReads++; return { riderApprovals: [{}] }; } } };
  for (const id of ['missed', 'declined']) assert.equal(await api.riderPushStillRelevant(db, { sourceId: 'rider:new:open', bookingId: 'booking', customerId: id, createdAt: new Date() }), false);
  assert.equal(eligibilityReads, 0); assert.equal(await api.riderPushStillRelevant(db, { sourceId: 'rider:new:open', bookingId: 'booking', customerId: 'next', createdAt: new Date() }), true);
+});
+test('an overdue balance blocks a queued offer push but an active cancellation still reaches the rider', async () => {
+ let booking = { status: 'PENDING', riderId: null, excludedRiderIds: [], paymentMethod: 'CASH', dispatch: { phase: 'OPEN' } };
+ const api = load('src/lib/rider-push-tasks.ts', {
+   './matching-policy': policy, 'node:crypto': require('node:crypto'),
+   './rider-eligibility': { liveApprovalWhere: () => ({}), approvalCoversRoute: () => true },
+   './job-expiry': { requestHasExpired: () => false },
+   './rider-fee-offer-pause': { readRiderFeeOfferPause: async () => ({ overdueCents: 500 }) },
+ });
+ const db = { booking: { findUnique: async () => booking }, user: { findFirst: async () => ({ riderApprovals: [{}] }) } };
+ const notification = { bookingId: 'booking', customerId: 'overdue', createdAt: new Date() };
+ assert.equal(await api.riderPushStillRelevant(db, { ...notification, sourceId: 'rider:new:open' }), false);
+ booking = { ...booking, status: 'CANCELLED', riderId: 'overdue' };
+ assert.equal(await api.riderPushStillRelevant(db, { ...notification, sourceId: 'rider:cancelled:active' }), true);
 });

@@ -14,6 +14,8 @@ import { getRiderSession } from "@/lib/rider-access";
 import { riderJobView } from "@/lib/job-privacy";
 import { offersPaused, pauseMessage } from '@/lib/rider-cancellation-policy';
 
+import { feeOfferPauseMessage, readRiderFeeOfferPause } from "@/lib/rider-fee-offer-pause";
+
 export async function GET(req: NextRequest) {
   const session = await getRiderSession();
   if (!session) {
@@ -37,6 +39,7 @@ export async function GET(req: NextRequest) {
   }
   if (rider.isBanned) return NextResponse.json({ error: "Account restricted." }, { status: 403 });
   if (offersPaused(rider.riderPresence)) return NextResponse.json({ jobs: [], upcomingJobs: [], pausedUntil: rider.riderPresence!.offerPausedUntil!.toISOString(), pauseReason: pauseMessage(rider.riderPresence!.offerPausedUntil!) }, { headers: { 'Cache-Control': 'private, no-store' } });
+  if (rider.riderPresence?.isOnline && await readRiderFeeOfferPause(db, session.uid)) return NextResponse.json({ jobs: [], upcomingJobs: [], pauseReason: feeOfferPauseMessage }, { headers: { "Cache-Control": "private, no-store" } });
   if (!rider.riderPresence?.isOnline) return NextResponse.json({ jobs: [], upcomingJobs: [] }, { headers: { "Cache-Control": "private, no-store" } });
 
   await db.riderPresence.updateMany({ where: { userId: session.uid, isOnline: true }, data: { updatedAt: new Date() } });

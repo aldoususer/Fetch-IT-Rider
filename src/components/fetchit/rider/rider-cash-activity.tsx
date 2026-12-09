@@ -12,7 +12,7 @@ const pesos = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP
 const time = new Intl.DateTimeFormat("en-PH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Manila" });
 type CashActivity = RiderCashActivityData & { live?: { enabled: boolean; pendingCents: number | null } };
 
-export function RiderCashActivity({ riderId }: { riderId: string }) {
+export function RiderCashActivity({ riderId, onPaymentUpdate }: { riderId: string; onPaymentUpdate: () => void }) {
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
   const [loaded, setLoaded] = useState<{ page: number; totals: CashActivity } | null>(null);
@@ -22,6 +22,11 @@ export function RiderCashActivity({ riderId }: { riderId: string }) {
     const values: CashActivity = await response.json();
     if (!signal.aborted) setLoaded({ page, totals: values });
   }, 30000);
+
+  function refreshPayment() {
+    setRevision(value => value + 1);
+    onPaymentUpdate();
+  }
 
   const offline = sync.status === "offline";
   const unavailable = sync.status === "reconnecting";
@@ -51,8 +56,8 @@ export function RiderCashActivity({ riderId }: { riderId: string }) {
             </dl>
             {totals.bookingFees > 0 && <progress className="rd-fee-progress" aria-label="Booking fees paid" max={totals.bookingFees} value={Math.min(totals.bookingFees, Math.max(0, totals.remitted))}/>}
             {totals.live && (totals.outstanding > 0 || totals.live.pendingCents !== null) &&
-              <RiderFeePayment key="live" live={{ ...totals.live, outstanding: totals.outstanding }} onUpdate={() => setRevision(value => value + 1)} />}
-            {totals.test && <RiderFeePayment key="test" test={totals.test} onUpdate={() => setRevision(value => value + 1)} />}
+              <RiderFeePayment key="live" live={{ ...totals.live, outstanding: totals.outstanding }} onUpdate={refreshPayment} />}
+            {totals.test && <RiderFeePayment key="test" test={totals.test} onUpdate={refreshPayment} />}
             {totals.outstanding > 0 && <details className="rd-pay-help">
               <summary>Other ways to pay</summary>
               <p>Contact Fetch-It for payment instructions. Keep your receipt or transfer reference so your payment can be recorded.</p>

@@ -8,6 +8,8 @@ import { onlineLocationInput } from '@/lib/matching-policy';
 import { schedulePushDelivery } from '@/lib/push-delivery';
 import { offersPaused, pauseMessage } from '@/lib/rider-cancellation-policy';
 
+import { feeOfferPauseMessage, readRiderFeeOfferPause } from "@/lib/rider-fee-offer-pause";
+
 export async function POST(req: NextRequest) {
   try {
     const session = await requireRider(await getSession());
@@ -22,6 +24,7 @@ export async function POST(req: NextRequest) {
     const updated = await db.$transaction(async tx => {
       await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id"=${session.uid} FOR UPDATE`;
       if (body.online) {
+        if (await readRiderFeeOfferPause(tx, session.uid)) throw new RiderError(feeOfferPauseMessage, 409);
         const presence = await tx.riderPresence.findUnique({ where: { userId: session.uid }, select: { offerPausedUntil: true } });
         if (offersPaused(presence)) throw new RiderError(pauseMessage(presence!.offerPausedUntil!), 409);
         const profile = await tx.riderProfile.findUnique({ where: { userId: session.uid } });

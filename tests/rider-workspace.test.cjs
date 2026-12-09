@@ -89,8 +89,9 @@ test('cash activity splits confirmed cash into rider earnings and saved fees wit
    confirmed('57.35', { ...currentFare, bookingFee: 6 })];
  let session = null;
  let queries = 0;
+ const calculator = load('src/lib/rider-cash-fee-calculation.ts', { './fare-policy': require('./helpers/fare-policy.cjs'), './payment-policy': policy });
  const cashFees = load('src/lib/rider-cash-fees.ts', {
-  './fare-policy': require('./helpers/fare-policy.cjs'), './payment-policy': policy,
+  './rider-cash-fee-calculation': calculator,
   './rider-fee-deadline': { riderFeeDeadline }, './rider-fee-xendit-ledger': {},
  });
  const tx = { booking: { findMany: async ({ where }) => {

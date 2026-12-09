@@ -8,6 +8,7 @@ import { recordBookingEvent } from "./booking-events";
 import { schedulePushDelivery } from "./push-delivery";
 import { defaultPlatformSettings, validatePlatformSettings } from "./platform-policy";
 import { offersPaused, pauseMessage } from './rider-cancellation-policy';
+import { feeOfferPauseMessage, readRiderFeeOfferPause } from "./rider-fee-offer-pause";
 import { applyCancellationPause, cancellationReason } from './rider-cancellation';
 export const dispatchPaymentWhere: Prisma.BookingWhereInput = { OR: [{ paymentMethod: "CASH" }, { paymentMethod: { in: ["DEMO_GCASH", "DEMO_MAYA", "DEMO_BANK"] }, paymentStatus: "PAID" }] };
 export const OFFER_TTL_MS = 2 * 60_000;
@@ -29,7 +30,9 @@ async function eligible(tx: Prisma.TransactionClient, riderId: string, booking: 
   }
   const rider = await tx.user.findUnique({ where: { id: riderId }, include: { riderProfile: true, riderPresence: true } });
   if (offersPaused(rider?.riderPresence, now)) throw new DispatchError(pauseMessage(rider!.riderPresence!.offerPausedUntil!));
-  if (!rider || rider.role !== "RIDER" || rider.isBanned || rider.riderProfile?.vehicleClass !== booking.vehicleClass || !rider.riderPresence?.isOnline || rider.riderPresence.updatedAt.getTime() < now.getTime() - 5 * 60_000) return false;
+  if (!rider || rider.role !== "RIDER" || rider.isBanned || rider.riderProfile?.vehicleClass !== booking.vehicleClass) return false;
+  if (await readRiderFeeOfferPause(tx, riderId, now)) throw new DispatchError(feeOfferPauseMessage);
+  if (!rider.riderPresence?.isOnline || rider.riderPresence.updatedAt.getTime() < now.getTime() - 5 * 60_000) return false;
   if (!usableMatchingLocation(rider.riderPresence, now.getTime(), automatic ? MATCH_LOCATION_MAX_MS : ACCEPT_LOCATION_MAX_MS)) return false;
   if (!await tx.customerPushSubscription.findFirst({ where: { customerId: riderId, ...(acceptance ? { deviceId: acceptance.deviceId } : {}), ...(rider.authInvalidBefore ? { updatedAt: { gt: rider.authInvalidBefore } } : {}) }, select: { id: true } })) return false;
   if (!await riderCanTakeBooking(tx, riderId, booking)) return false;

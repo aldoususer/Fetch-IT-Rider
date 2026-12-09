@@ -5,6 +5,8 @@ import { readCashFeeTotals } from "@/lib/rider-cash-fees";
 import { amountInCents } from "@/lib/payment-policy";
 import { checkRiderFeeTestSession, isRiderFeeTestEnabled, maxTestAmount, minTestAmount, startRiderFeeTestSession } from "@/lib/rider-fee-xendit";
 
+import { pauseBeforeRiderFeeCredit } from "@/lib/rider-fee-offer-pause";
+
 export const maxDuration = 30;
 
 export async function POST(request: Request) {
@@ -25,6 +27,7 @@ export async function POST(request: Request) {
         const provider = await checkRiderFeeTestSession(checkout);
         if (provider.status === "ACTIVE") return { status: "PENDING", checkoutUrl: provider.url };
         if (provider.status === "COMPLETED") {
+          await pauseBeforeRiderFeeCredit(tx, session.uid, "test");
           await tx.riderFeeXenditTestCheckout.update({
             where: { id: checkout.id },
             data: { status: "PAID", providerPaymentId: provider.paymentId, paidAt: new Date() },

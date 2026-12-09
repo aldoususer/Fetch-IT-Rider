@@ -1,5 +1,9 @@
 export type RiderFeeCharge = { amountCents: number; startedAt: Date | null };
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const DUE_AFTER_MS = 2 * DAY_MS;
+export const RIDER_FEE_PAUSE_AFTER_MS = DUE_AFTER_MS + DAY_MS;
+
 export function riderFeeDeadline(charges: RiderFeeCharge[], paidCents: number, now = new Date()) {
   const dated = charges.filter((charge): charge is RiderFeeCharge & { startedAt: Date } => charge.startedAt !== null)
     .sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime());
@@ -9,9 +13,8 @@ export function riderFeeDeadline(charges: RiderFeeCharge[], paidCents: number, n
       credit -= charge.amountCents;
       continue;
     }
-    const day = 24 * 60 * 60 * 1000;
-    const dueAt = new Date(charge.startedAt.getTime() + 2 * day);
-    const graceEndsAt = new Date(dueAt.getTime() + day);
+    const dueAt = new Date(charge.startedAt.getTime() + DUE_AFTER_MS);
+    const graceEndsAt = new Date(charge.startedAt.getTime() + RIDER_FEE_PAUSE_AFTER_MS);
     const status = now < dueAt ? "due" : now < graceEndsAt ? "grace" : "overdue";
     return { dueAt: dueAt.toISOString(), graceEndsAt: graceEndsAt.toISOString(), status } as const;
   }

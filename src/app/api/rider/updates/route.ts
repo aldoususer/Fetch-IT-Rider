@@ -8,6 +8,8 @@ import { liveApprovalWhere, approvalCoversRoute } from '@/lib/rider-eligibility'
 import { dispatchPaymentWhere, expireRiderOffers } from '@/lib/dispatch';
 import { staleRequestWhere } from '@/lib/job-expiry';
 
+import { readRiderFeeOfferPause } from "@/lib/rider-fee-offer-pause";
+
 // Lightweight observation on every dashboard tab. No customer contact details,
 // coordinates or documents leave this endpoint.
 export async function GET() {
@@ -17,11 +19,12 @@ export async function GET() {
   if (!rider || rider.isBanned) return NextResponse.json({ error: 'Account restricted.' }, { status: 403 });
   await expireRiderOffers(db);
   const now = new Date();
-  if (rider.riderPresence?.isOnline) await db.riderPresence.updateMany({ where: { userId: session.uid, isOnline: true, updatedAt: { lt: new Date(now.getTime() - 60_000) } }, data: { updatedAt: now } });
+  const feePause = rider.riderPresence?.isOnline ? await readRiderFeeOfferPause(db, session.uid, now) : null;
+  if (!feePause && rider.riderPresence?.isOnline) await db.riderPresence.updateMany({ where: { userId: session.uid, isOnline: true, updatedAt: { lt: new Date(now.getTime() - 60_000) } }, data: { updatedAt: now } });
   const approvals = await db.riderServiceApproval.findMany({ where: { userId: session.uid, vehicleClass: rider.riderProfile?.vehicleClass, ...liveApprovalWhere(now) } });
   const select = { id: true, refCode: true, type: true, status: true, createdAt: true, updatedAt: true, scheduledAt: true } as const;
   const [candidates, assigned] = await Promise.all([
-    rider.riderPresence?.isOnline && usableMatchingLocation(rider.riderPresence) && rider.riderProfile ? db.booking.findMany({
+    !feePause && rider.riderPresence?.isOnline && usableMatchingLocation(rider.riderPresence) && rider.riderProfile ? db.booking.findMany({
       where: { vehicleClass: rider.riderProfile.vehicleClass, type: { in: [...new Set(approvals.map(a => a.service))] },
         AND: [dispatchPaymentWhere, { NOT: staleRequestWhere(now) }],
         ...availableRequestWhere(session.uid, now) },
@@ -35,5 +38,5 @@ export async function GET() {
     id: job.id, refCode: job.refCode, type: job.type, status: job.status, createdAt: job.createdAt, updatedAt: job.updatedAt, scheduledAt: job.scheduledAt,
   }));
   const notifications = await riderInbox(db, session.uid); schedulePushDelivery();
-  return NextResponse.json({ notifications, checkedAt: now.toISOString(), available, assigned }, { headers: { 'Cache-Control': 'private, no-store' } });
+  return NextResponse.json({ notifications, checkedAt: now.toISOString(), available, assigned: feePause || !rider.riderPresence?.isOnline ? assigned.filter(job => job.status !== "MATCHED") : assigned }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
