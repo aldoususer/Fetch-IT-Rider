@@ -4,6 +4,7 @@ import { schedulePushDelivery } from "@/lib/push-delivery";
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { getRiderSession } from '@/lib/rider-access';
+import { riderCoverageMatches } from "@/lib/rider-coverage";
 import { liveApprovalWhere, approvalCoversRoute } from '@/lib/rider-eligibility';
 import { dispatchPaymentWhere, expireRiderOffers } from '@/lib/dispatch';
 import { staleRequestWhere } from '@/lib/job-expiry';
@@ -32,11 +33,15 @@ export async function GET() {
       orderBy: { createdAt: 'desc' }, take: 200,
     }) : [],
     db.booking.findMany({ where: { riderId: session.uid, OR: [{ status: { in: ['MATCHED', 'ACCEPTED', 'PICKED_UP', 'IN_TRANSIT'] } }, { updatedAt: { gte: new Date(now.getTime() - 7 * 86400_000) } }] },
-      select, orderBy: { updatedAt: 'desc' }, take: 100 }),
+      select: { ...select, pickupLat: true, pickupLng: true, dropoffLat: true, dropoffLng: true },
+      orderBy: { updatedAt: 'desc' }, take: 100 }),
   ]);
-  const available = candidates.filter(job => approvals.some(a => a.service === job.type && approvalCoversRoute(a, job))).map(job => ({
+  const available = candidates.filter(job => riderCoverageMatches(rider.riderCoverageAreas, job) && approvals.some(a => a.service === job.type && approvalCoversRoute(a, job))).map(job => ({
     id: job.id, refCode: job.refCode, type: job.type, status: job.status, createdAt: job.createdAt, updatedAt: job.updatedAt, scheduledAt: job.scheduledAt,
   }));
   const notifications = await riderInbox(db, session.uid); schedulePushDelivery();
-  return NextResponse.json({ notifications, checkedAt: now.toISOString(), available, assigned: feePause || !rider.riderPresence?.isOnline ? assigned.filter(job => job.status !== "MATCHED") : assigned }, { headers: { 'Cache-Control': 'private, no-store' } });
+  const visibleAssigned = assigned
+    .filter(job => job.status !== "MATCHED" || (!feePause && rider.riderPresence?.isOnline && riderCoverageMatches(rider.riderCoverageAreas, job)))
+    .map(({ id, refCode, type, status, createdAt, updatedAt, scheduledAt }) => ({ id, refCode, type, status, createdAt, updatedAt, scheduledAt }));
+  return NextResponse.json({ notifications, checkedAt: now.toISOString(), available, assigned: visibleAssigned }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

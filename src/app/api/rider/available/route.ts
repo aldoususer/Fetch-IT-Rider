@@ -1,5 +1,6 @@
 import { availableRequestWhere, dispatchSelect, openDispatchWhere, usableMatchingLocation } from '@/lib/matching-policy';
 import { staleRequestWhere } from "@/lib/job-expiry";
+import { riderCoverageMatches } from "@/lib/rider-coverage";
 import { liveApprovalWhere, approvalCoversRoute } from "@/lib/rider-eligibility";
 import { expireRiderOffers, dispatchPaymentWhere } from "@/lib/dispatch";
 import { bookingView, riderSelect } from "@/lib/db-data";
@@ -66,6 +67,6 @@ export async function GET(req: NextRequest) {
     take: 50,
     include,
   }) : [];
-  const visible = jobs.filter(job => approvals.some(a => a.service === job.type && approvalCoversRoute(a, job))).map(job => riderJobView(bookingView(job)));
+  const visible = jobs.filter(job => riderCoverageMatches(rider.riderCoverageAreas, job) && approvals.some(a => a.service === job.type && approvalCoversRoute(a, job))).map(job => riderJobView(bookingView(job)));
   return NextResponse.json({ jobs: visible, upcomingJobs: [], checkedAt: now.toISOString() }, { headers: { "Cache-Control": "private, no-store" } });
 }

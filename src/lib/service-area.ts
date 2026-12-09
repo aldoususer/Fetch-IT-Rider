@@ -29,7 +29,7 @@ function decodeRing(encoded: string): number[][] {
 
 // GeoJSON order is longitude, latitude. Keep holes (islands in lakes) and
 // separate polygons intact; a rectangular province extent is not coverage.
-function ringContains(point: Point, ring: number[][]): boolean {
+export function ringContains(point: Point, ring: number[][]): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const [x, y] = ring[i], [px, py] = ring[j];

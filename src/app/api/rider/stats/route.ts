@@ -1,5 +1,6 @@
 import { availableRequestWhere, usableMatchingLocation } from '@/lib/matching-policy';
 import { staleRequestWhere } from "@/lib/job-expiry";
+import { riderCoverageMatches } from "@/lib/rider-coverage";
 import { liveApprovalWhere, approvalCoversRoute } from "@/lib/rider-eligibility";
 import { dispatchPaymentWhere } from "@/lib/dispatch";
 // GET /api/rider/stats
@@ -44,7 +45,7 @@ export async function GET(request: Request) {
       where: { AND: [dispatchPaymentWhere, { NOT: staleRequestWhere() }, availableRequestWhere(session.uid)], vehicleClass: rider.riderProfile.vehicleClass, type: { in: [...new Set(approvals.map(a => a.service))] }, OR: [{ scheduledAt: null }, { scheduledAt: { lte: new Date() } }] },
       select: { type: true, vehicleClass: true, pickupLat: true, pickupLng: true, dropoffLat: true, dropoffLng: true },
     });
-    available = candidates.filter(job => approvals.some(a => a.service === job.type && approvalCoversRoute(a, job))).length;
+    available = candidates.filter(job => riderCoverageMatches(rider.riderCoverageAreas, job) && approvals.some(a => a.service === job.type && approvalCoversRoute(a, job))).length;
   }
   const earningsResult = await db.booking.aggregate({
     where: { riderId: session.uid, status: "DELIVERED", paymentMethod: "CASH" },
@@ -55,10 +56,14 @@ export async function GET(request: Request) {
     db.booking.aggregate({ where: { riderId: session.uid, status: "DELIVERED", paymentStatus: "PAID", paymentMethod: { not: "CASH" } }, _sum: { demoRiderEarnings: true } }),
     db.booking.aggregate({ where: { riderId: session.uid, demoPayoutAt: { not: null } }, _sum: { demoRiderEarnings: true } }),
   ]);
+  const matchedOffers = !feePause && rider ? await db.booking.findMany({
+    where: { riderId: session.uid, status: "MATCHED", OR: [{ assignmentExpiresAt: null }, { assignmentExpiresAt: { gt: new Date() } }] },
+    select: { pickupLat: true, pickupLng: true, dropoffLat: true, dropoffLng: true },
+  }) : [];
   return NextResponse.json({
     activeJobs: active,
     feePause,
-    offeredJobs: feePause ? 0 : await db.booking.count({ where: { riderId: session.uid, status: 'MATCHED', OR: [{ assignmentExpiresAt: null }, { assignmentExpiresAt: { gt: new Date() } }] } }),
+    offeredJobs: rider ? matchedOffers.filter(job => riderCoverageMatches(rider.riderCoverageAreas, job)).length : 0,
     trackingRequired: !!await db.booking.findFirst({ where: { riderId: session.uid, status: { in: ['ACCEPTED', 'PICKED_UP', 'IN_TRANSIT'] } }, select: { id: true } }),
     matchingReady,
     matchingPauseReason: feePause ? feeOfferPauseMessage : cancellationPaused ? pauseMessage(rider!.riderPresence!.offerPausedUntil!) : !usableMatchingLocation(rider?.riderPresence) ? 'New offers paused. Open Rider and refresh your location.' : !matchingReady ? 'New offers paused. Enable notifications on this device.' : null,

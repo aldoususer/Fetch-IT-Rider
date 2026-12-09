@@ -3,6 +3,7 @@ import { distanceMeters } from './road-routing';
 import { randomUUID } from 'node:crypto';
 import type { Booking, Prisma, PrismaClient } from '@prisma/client';
 import { activeRiderStatuses, freshPresenceWhere, shortlistRiders, rankRiders, usableMatchingLocation, type RankedRider } from './matching-policy';
+import { bookingCoverageAreas } from "./rider-coverage";
 import { liveApprovalWhere, approvalCoversRoute } from './rider-eligibility';
 import { defaultPlatformSettings, validatePlatformSettings } from './platform-policy';
 import { requestHasExpired } from './job-expiry';
@@ -24,10 +25,10 @@ export async function queueAutomaticMatching(tx: Prisma.TransactionClient, booki
   // when due through the recovery endpoint/feed, not a long-lived browser timer.
   await tx.autoDispatch.create({ data: { bookingId: booking.id, phase: settings.automatchingEnabled ? 'SEARCHING' : 'OPEN', nextAt: booking.scheduledAt && booking.scheduledAt > new Date() ? booking.scheduledAt : new Date() } });
 }
-async function openRequest(tx: Prisma.TransactionClient, booking: Booking, reason: string) {
+async function openRequest(tx: Prisma.TransactionClient, booking: Booking, reason: string, noEligibleRider = false) {
   // Keep per-booking exclusions after matching ends. A missed or declined
   // offer must not return to that rider through the open list or push fanout.
-  await tx.autoDispatch.update({ where: { bookingId: booking.id }, data: { phase: 'OPEN', lastReason: reason, pickupEtaSeconds: null, ranking: null } });
+  await tx.autoDispatch.update({ where: { bookingId: booking.id }, data: { phase: 'OPEN', lastReason: reason, pickupEtaSeconds: null, ranking: noEligibleRider ? 'no_eligible_rider' : null } });
   await queueRiderPushTask(tx, booking.id, 'NEW_REQUEST', `open:${booking.id}:${booking.updatedAt.getTime()}`);
 }
 async function chooseRiders(db: PrismaClient, booking: Booking, radiusKm: number) {
@@ -37,7 +38,7 @@ async function chooseRiders(db: PrismaClient, booking: Booking, radiusKm: number
     status: 'DELIVERED', deliveredAt: { gte: start, lt: end },
   };
   const latitudeRange = radiusKm / 110, longitudeRange = latitudeRange / Math.max(.01, Math.cos(booking.pickupLat * Math.PI / 180));
-  const riders = await db.user.findMany({ where: { role: 'RIDER', isBanned: false, id: { notIn: booking.excludedRiderIds },
+  const riders = await db.user.findMany({ where: { role: 'RIDER', isBanned: false, id: { notIn: booking.excludedRiderIds }, riderCoverageAreas: { hasSome: bookingCoverageAreas(booking) },
     riderProfile: { vehicleClass: booking.vehicleClass }, riderPresence: { ...freshPresenceWhere(now), lat: { gte: booking.pickupLat - latitudeRange, lte: booking.pickupLat + latitudeRange }, lng: { gte: booking.pickupLng - longitudeRange, lte: booking.pickupLng + longitudeRange } },
     bookingsAsRider: { none: { status: { in: [...activeRiderStatuses] } } },
     riderApprovals: { some: { vehicleClass: booking.vehicleClass, service: booking.type, ...liveApprovalWhere(now) } },
@@ -139,7 +140,7 @@ export async function advanceAutomaticMatching(db: PrismaClient, bookingId: stri
       await recordBookingEvent(tx, bookingId, actor, { action: dispatch.attempts ? 'REASSIGNED' : 'ASSIGNED', fromStatus: 'PENDING', toStatus: 'MATCHED', riderId: candidate.id, reason: 'Exclusive nearby-rider offer. Rider acceptance is still required.' });
       return;
     }
-    await openRequest(tx, booking, 'No nearby rider with recent location and background alerts. Open requests remain available.');
+    await openRequest(tx, booking, 'No eligible rider available. The request remains open.', true);
   }, { maxWait: 5000, timeout: 15000 });
 }
 

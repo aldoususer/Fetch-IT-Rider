@@ -20,3 +20,15 @@ export async function assertLocalDemo(request?: Request) {
   const [row] = await db.$queryRaw<{ schema: string }[]>`SELECT current_schema() AS schema`;
   if (row?.schema !== process.env.LOCAL_DEMO_SCHEMA) throw new Error('Local database isolation check failed.');
 }
+
+export async function riderWriteIsSameOrigin(request: Request, origin: string) {
+  if (request.headers.get("sec-fetch-site") === "cross-site") return false;
+  if (request.headers.get("origin") === origin) return true;
+  if (!localDemoEnabled()) return false;
+  try {
+    await assertLocalDemo(request);
+    return true;
+  } catch {
+    return false;
+  }
+}

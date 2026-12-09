@@ -1,3 +1,4 @@
+import { bookingCoverageAreas } from "./rider-coverage";
 import type { Prisma } from "@prisma/client";
 
 export function validOperatingZone(value: unknown): value is number[][] {
@@ -26,6 +27,6 @@ export async function approvedServices(tx: Pick<Prisma.TransactionClient, "rider
   return [...new Set(approvals.map(a => a.service))];
 }
 export async function riderCanTakeBooking(tx: Pick<Prisma.TransactionClient, "riderServiceApproval">, userId: string, booking: { vehicleClass: string; type: string; pickupLat: number; pickupLng: number; dropoffLat: number; dropoffLng: number }) {
-  const approval = await tx.riderServiceApproval.findFirst({ where: { userId, vehicleClass: booking.vehicleClass as "TRICYCLE", service: booking.type as "RIDE", ...liveApprovalWhere() } });
+  const approval = await tx.riderServiceApproval.findFirst({ where: { userId, user: { riderCoverageAreas: { hasSome: bookingCoverageAreas(booking) } }, vehicleClass: booking.vehicleClass as "TRICYCLE", service: booking.type as "RIDE", ...liveApprovalWhere() } });
   return !!approval && approvalCoversRoute(approval, booking);
 }

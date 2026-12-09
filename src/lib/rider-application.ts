@@ -2,12 +2,13 @@ import { db } from "./db";
 import { createHash } from "node:crypto";
 import type { Prisma, RiderApplication, RiderApplicationDocument } from "@prisma/client";
 import { ApplicationError, SECTION_FIELDS, DOCUMENT_LABELS, normalizeFields, requiredDocuments, validateApplication, validateSelection, approvalExpiry, type Fields, type Review } from "./rider-application-policy";
+import { parseRiderCoverage } from "./rider-coverage";
 import { liveApprovalWhere, validOperatingZone } from "./rider-eligibility";
 
 export type ApplicationActor = { id: string; name: string; role: string };
 export const canReviewApplications = (role: string) => ["ADMIN", "SAFETY", "SUPERADMIN"].includes(role);
 export const canActivateApplications = (role: string) => ["ADMIN", "SUPERADMIN"].includes(role);
-const detail = { documents: { orderBy: { createdAt: "desc" as const } }, events: { orderBy: { createdAt: "desc" as const }, take: 80 }, emails: { orderBy: { createdAt: "desc" as const }, take: 20 }, user: { select: { id: true, name: true, email: true, isBanned: true } } };
+const detail = { documents: { orderBy: { createdAt: "desc" as const } }, events: { orderBy: { createdAt: "desc" as const }, take: 80 }, emails: { orderBy: { createdAt: "desc" as const }, take: 20 }, user: { select: { id: true, name: true, email: true, isBanned: true, riderCoverageAreas: true } } };
 export const applicationDetail = detail;
 export type ApplicationDetail = Prisma.RiderApplicationGetPayload<{ include: typeof detail }>;
 // Different slots can upload concurrently, while edits to the application context
@@ -68,6 +69,11 @@ export async function saveApplication(userId: string, body: Record<string, unkno
   if (starting.userId !== userId) throw new ApplicationError("Application unavailable.", 403);
   return db.$transaction(async tx => {
     const app = await lockApplication(tx, starting.id, body.version); requireEditable(app);
+    if (body.coverageAreas !== undefined) {
+      const riderCoverageAreas = parseRiderCoverage(body.coverageAreas);
+      if (!riderCoverageAreas) throw new ApplicationError("Choose at least one valid service area.");
+      await tx.user.updateMany({ where: { id: userId, role: "RIDER", isBanned: false }, data: { riderCoverageAreas } });
+    }
     const fields = normalizeFields(body.fields);
     validateSelection(body.vehicleClass, body.services);
     const vehicleClass = body.vehicleClass as "MOTORCYCLE" | "TRICYCLE" | "SEDAN", services = body.services as ("DELIVERY" | "RIDE")[];
