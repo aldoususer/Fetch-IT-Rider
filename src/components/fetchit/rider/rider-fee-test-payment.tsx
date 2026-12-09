@@ -81,9 +81,10 @@ export function RiderFeePayment({ test, live, onUpdate }: Props) {
         <input className="min-h-12 w-36 rounded-md border bg-background px-3" inputMode="decimal" type="number" min="1" max={maximum} step="0.01"
           value={amount ?? maximum.toFixed(2)} onChange={event => setAmount(event.target.value)} disabled={busy} required />
       </label>
-      <Button type="submit" className="min-h-12" disabled={busy}>{busy ? "Opening…" : "Pay with Xendit"}</Button>
+      <Button type="submit" className="min-h-12" disabled={busy}>{busy ? "Opening…" : live ? "Pay with Xendit" : "Pay with Xendit (test)"}</Button>
     </form>}
     {!pending && maximum > 0 && maximum < 1 && <p className="text-sm text-muted-foreground">{live ? "Online payments start at ₱1.00." : "Test payments start at ₱1.00."}</p>}
+    {test && !pending && maximum === 0 && <p className="text-sm text-muted-foreground">No test balance due.</p>}
     {feedback && <p className="mt-2 text-sm" role="status">{feedback}</p>}
   </section>;
 }

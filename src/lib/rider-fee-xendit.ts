@@ -30,9 +30,10 @@ type Session = { id: string; status: "ACTIVE"; url: string }
 type Intent = { id: string; amountCents: number };
 
 export function isRiderFeeTestEnabled(riderId: string) {
-  // Explicit development credential and an individually designated test persona.
-  return riderId === process.env.RIDER_FEE_XENDIT_TEST_RIDER_ID?.trim()
-    && /^xnd_development_[A-Za-z0-9+/=_-]+$/.test(process.env.XENDIT_TEST_SECRET_KEY?.trim() ?? "");
+  const testKey = process.env.XENDIT_TEST_SECRET_KEY?.trim() ?? "";
+  const allRiders = process.env.RIDER_FEE_XENDIT_TEST_ALL_RIDERS === "1";
+  const designatedRider = process.env.RIDER_FEE_XENDIT_TEST_RIDER_ID?.trim();
+  return Boolean(riderId && (allRiders || riderId === designatedRider) && /^xnd_development_[A-Za-z0-9+/=_-]+$/.test(testKey));
 }
 
 function checkoutUrl(value: unknown, live: boolean) {

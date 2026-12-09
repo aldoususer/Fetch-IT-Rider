@@ -54,6 +54,18 @@ test('an amount entered by the customer that differs from the fare is explained 
  const h=paymentHarness(cash,false,'CUSTOMER');await h.ready();h.find('input').props.onChange({target:{value:'100'}});await h.find('form').props.onSubmit({preventDefault(){}});assert.equal(h.requests.filter(r=>r.method==='POST').length,0);assert.match(text(h.render()),/Cash due is ₱162\.00/);
 });
 
+test('all-rider Xendit test access still requires a development key', () => {
+ const env = { XENDIT_TEST_SECRET_KEY: 'xnd_development_fixture', RIDER_FEE_XENDIT_TEST_RIDER_ID: 'rider-a' };
+ const service = load('src/lib/rider-fee-xendit.ts', { './rider-access': {}, './payment-policy': {} }, { process: { env } });
+ assert.equal(service.isRiderFeeTestEnabled('rider-a'), true);
+ assert.equal(service.isRiderFeeTestEnabled('rider-b'), false);
+ env.RIDER_FEE_XENDIT_TEST_ALL_RIDERS = '1';
+ assert.equal(service.isRiderFeeTestEnabled('rider-b'), true);
+ assert.equal(service.isRiderFeeTestEnabled(''), false);
+ env.XENDIT_TEST_SECRET_KEY = 'xnd_production_fixture';
+ assert.equal(service.isRiderFeeTestEnabled('rider-b'), false);
+});
+
 test('cash activity splits confirmed cash into rider earnings and saved fees with exact centavos', async () => {
  const legacyFare = { pricingVersion: '2026-11-12', baseFare: 50, distanceFare: 4, weightFare: 0, surgeFare: 0, minimumAdjustment: 0, roundingAdjustment: 1, transportFare: 55, bookingFee: 5, totalFare: 60 };
  const currentFare = { pricingVersion: '2026-11-24', baseFare: 50, distanceFare: 2.35, weightFare: 0, surgeFare: 0, minimumAdjustment: 0, transportFare: 52.35, bookingFee: 5, totalFare: 57.35 };
