@@ -9,20 +9,7 @@ const minTestAmount = 100;
 export const maxTestAmount = 10_000_000;
 export { minTestAmount };
 
-// Xendit bounds for PHP channels, in centavos.
-const paymentChannels = [
-  { code: "GCASH", min: 100, max: 10_000_000 },
-  { code: "PAYMAYA", min: 100, max: 10_000_000 },
-  { code: "GRABPAY", min: 100, max: 10_000_000 },
-  { code: "QRPH", min: 100, max: 5_000_000 },
-  { code: "CARDS", min: 2_000, max: 70_000_000 },
-  { code: "BPI_DIRECT_DEBIT", min: 100, max: 50_000_000 },
-  { code: "UBP_DIRECT_DEBIT", min: 100, max: 10_000_000 },
-] as const;
-
-function eligibleChannels(amountCents: number) {
-  return paymentChannels.filter(({ min, max }) => amountCents >= min && amountCents <= max).map(({ code }) => code);
-}
+const riderFeeChannels = ["GCASH", "PAYMAYA"] as const;
 
 type Session = { id: string; status: "ACTIVE"; url: string }
   | { id: string; status: "COMPLETED"; paymentId: string; allowedChannels: readonly unknown[] }
@@ -91,7 +78,7 @@ function verifySession(value: unknown, intent: Intent, live: boolean, sessionId?
     if (url) return { id, status, url };
   }
   if (status === "COMPLETED" && typeof data.payment_id === "string" && paymentIdPattern.test(data.payment_id)) {
-    const allowedChannels = Array.isArray(data.allowed_payment_channels) ? data.allowed_payment_channels : ["GCASH"];
+    const allowedChannels = Array.isArray(data.allowed_payment_channels) ? data.allowed_payment_channels : riderFeeChannels;
     return { id, status, paymentId: data.payment_id, allowedChannels };
   }
   if (status === "EXPIRED" || status === "CANCELED") return { id, status };
@@ -121,7 +108,7 @@ export async function startRiderFeeTestSession(intent: Intent, expiresAt: Date, 
     amount: intent.amountCents / 100,
     currency: "PHP",
     country: "PH",
-    ...(!live && { allowed_payment_channels: eligibleChannels(intent.amountCents) }),
+    allowed_payment_channels: riderFeeChannels,
     expires_at: expiresAt.toISOString(),
     description: live ? "Fetch-It rider booking fees" : "Fetch-It rider booking fees (test)",
     ...(returnUrl && { success_return_url: returnUrl, cancel_return_url: returnUrl }),

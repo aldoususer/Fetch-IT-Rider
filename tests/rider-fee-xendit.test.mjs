@@ -22,7 +22,10 @@ function checkoutHarness(respond) {
   const exports = {};
   vm.runInNewContext(integration, {
     exports, URL, Buffer, AbortSignal,
-    process: { env: { XENDIT_TEST_SECRET_KEY: 'xnd_development_test_fixture' } },
+    process: { env: {
+      XENDIT_TEST_SECRET_KEY: 'xnd_development_test_fixture',
+      RIDER_FEE_XENDIT_LIVE_SECRET_KEY: 'xnd_production_test_fixture',
+    } },
     fetch: respond,
     require(name) {
       if (name === './payment-policy') return policy;
@@ -41,22 +44,23 @@ function providerSession(amountCents, fields) {
   });
 }
 
-test('checkout offers PHP channels within the payment amount limits', async () => {
-  let request;
-  const integration = checkoutHarness(async (url, options) => {
-    assert.equal(url, 'https://api.xendit.co/sessions');
-    request = JSON.parse(options.body);
-    return providerSession(Math.round(request.amount * 100), {
-      status: 'ACTIVE', payment_link_url: 'https://checkout-staging.xendit.co/session/fixture',
-    });
-  });
-  for (const [amountCents, channels] of [
-    [200, ['GCASH', 'PAYMAYA', 'GRABPAY', 'QRPH', 'BPI_DIRECT_DEBIT', 'UBP_DIRECT_DEBIT']],
-    [2_000, ['GCASH', 'PAYMAYA', 'GRABPAY', 'QRPH', 'CARDS', 'BPI_DIRECT_DEBIT', 'UBP_DIRECT_DEBIT']],
-    [5_000_001, ['GCASH', 'PAYMAYA', 'GRABPAY', 'CARDS', 'BPI_DIRECT_DEBIT', 'UBP_DIRECT_DEBIT']],
+test('new Rider checkouts offer only GCash and Maya in both modes', async () => {
+  for (const { riderName, host } of [
+    { riderName: undefined, host: 'checkout-staging.xendit.co' },
+    { riderName: 'Test Rider', host: 'checkout.xendit.co' },
   ]) {
-    assert.equal((await integration.startRiderFeeTestSession({ id, amountCents }, new Date())).status, 'ACTIVE');
-    assert.deepEqual(request.allowed_payment_channels, channels);
+    let request;
+    const integration = checkoutHarness(async (url, options) => {
+      assert.equal(url, 'https://api.xendit.co/sessions');
+      request = JSON.parse(options.body);
+      return providerSession(Math.round(request.amount * 100), {
+        status: 'ACTIVE', payment_link_url: `https://${host}/session/fixture`,
+      });
+    });
+    for (const amountCents of [100, 2_500, 10_000_000]) {
+      assert.equal((await integration.startRiderFeeTestSession({ id, amountCents }, new Date(), riderName)).status, 'ACTIVE');
+      assert.deepEqual(request.allowed_payment_channels, ['GCASH', 'PAYMAYA']);
+    }
   }
 });
 
@@ -76,6 +80,13 @@ test('reconciles only successful payments for the matching amount and allowed ch
 
   channel = 'GCASH';
   assert.equal((await integration.checkRiderFeeTestSession(intent)).paymentId, paymentId);
+  channel = 'PAYMAYA';
+  assert.equal((await integration.checkRiderFeeTestSession(intent)).paymentId, paymentId);
+  channel = 'GRABPAY';
+  allowedChannels = ['GCASH', 'PAYMAYA'];
+  await assert.rejects(integration.checkRiderFeeTestSession(intent), /has not confirmed/);
+
+  // A pre-existing checkout still reconciles using its original channel list.
   allowedChannels = ['GCASH', 'PAYMAYA', 'GRABPAY', 'QRPH', 'CARDS', 'BPI_DIRECT_DEBIT', 'UBP_DIRECT_DEBIT'];
   for (channel of allowedChannels) {
     assert.equal((await integration.checkRiderFeeTestSession(intent)).paymentId, paymentId);
