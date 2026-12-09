@@ -3,11 +3,12 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { RiderFeeTestActivity } from "@/lib/rider-fee-xendit-ledger";
+import { formatFeeDeadline, type RiderFeeDeadline } from "@/lib/rider-fee-deadline";
 
 const pesos = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" });
 
 type Props = { onUpdate: () => void } & (
-  { test: RiderFeeTestActivity; live?: never } |
+  { test: RiderFeeTestActivity & { deadline: RiderFeeDeadline | null }; live?: never } |
   { test?: never; live: { outstanding: number; pendingCents: number | null; enabled: boolean } }
 );
 
@@ -69,6 +70,10 @@ export function RiderFeePayment({ test, live, onUpdate }: Props) {
       <div className="flex flex-wrap justify-between gap-x-3"><dt>Test payments</dt><dd>{pesos.format(test.paidCents / 100)}</dd></div>
       <div className="flex flex-wrap justify-between gap-x-3 font-semibold"><dt>Test balance due</dt><dd>{pesos.format(test.outstandingCents / 100)}</dd></div>
     </dl>
+    {test.deadline && <p className="mb-3 text-sm">
+      {test.deadline.status === "overdue" ? "Overdue · " : ""}Test balance due <time dateTime={test.deadline.dueAt}>{formatFeeDeadline(test.deadline.dueAt)}</time>
+      {test.deadline.status === "grace" && <span className="block">Grace until <time dateTime={test.deadline.graceEndsAt}>{formatFeeDeadline(test.deadline.graceEndsAt)}</time></span>}
+    </p>}
     {test.latestPayment && <p className="mb-3 break-all text-xs text-muted-foreground">Latest Xendit test reference {test.latestPayment.reference}</p>}</>}
     {pending || url ? <div className="space-y-2">
       <div className="flex flex-wrap gap-2">

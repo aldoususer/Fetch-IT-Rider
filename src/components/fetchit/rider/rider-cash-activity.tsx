@@ -5,12 +5,12 @@ import { Wallet } from "lucide-react";
 import { useVisiblePoll } from "@/hooks/use-visible-poll";
 import { Button } from "@/components/ui/button";
 import type { RiderCashActivityData } from "@/lib/rider-cash-fees";
-import type { RiderFeeTestActivity } from "@/lib/rider-fee-xendit-ledger";
+import { formatFeeDeadline } from "@/lib/rider-fee-deadline";
 import { RiderFeePayment } from "./rider-fee-test-payment";
 
 const pesos = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" });
 const time = new Intl.DateTimeFormat("en-PH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Manila" });
-type CashActivity = RiderCashActivityData & { test?: RiderFeeTestActivity; live?: { enabled: boolean; pendingCents: number | null } };
+type CashActivity = RiderCashActivityData & { live?: { enabled: boolean; pendingCents: number | null } };
 
 export function RiderCashActivity({ riderId }: { riderId: string }) {
   const [page, setPage] = useState(1);
@@ -38,6 +38,10 @@ export function RiderCashActivity({ riderId }: { riderId: string }) {
           <div className="rd-section-title"><h2 id="rider-booking-fees">Fetch-It booking fees</h2></div>
           <div className="rd-fee-panel">
             <dl className="rd-fee-lead"><dt>Amount due to Fetch-It</dt><dd>{pesos.format(totals.outstanding)}</dd></dl>
+            {totals.deadline && <p className="mb-3 text-sm">
+              {totals.deadline.status === "overdue" ? "Overdue · " : ""}Due <time dateTime={totals.deadline.dueAt}>{formatFeeDeadline(totals.deadline.dueAt)}</time>
+              {totals.deadline.status === "grace" && <span className="block">Grace until <time dateTime={totals.deadline.graceEndsAt}>{formatFeeDeadline(totals.deadline.graceEndsAt)}</time></span>}
+            </p>}
             <dl className="rd-fee-lines">
               <div><dt>Cash collected</dt><dd>{pesos.format(totals.collected)}</dd></div>
               {totals.rewardCredits > 0 && <div><dt>Fetch-It reward credits accrued</dt><dd>{pesos.format(totals.rewardCredits)}</dd></div>}

@@ -66,6 +66,20 @@ test('all-rider Xendit test access still requires a development key', () => {
  assert.equal(service.isRiderFeeTestEnabled('rider-b'), false);
 });
 
+const { riderFeeDeadline } = load('src/lib/rider-fee-deadline.ts');
+test('the oldest unpaid fee is due after 48 hours with exactly 24 hours of grace', () => {
+ const first = { amountCents: 500, startedAt: new Date('2026-12-09T01:00:00Z') };
+ const next = { amountCents: 500, startedAt: new Date('2026-12-09T13:00:00Z') };
+ const charges = [next, first];
+ const due = '2026-12-11T01:00:00Z';
+ assert.equal(riderFeeDeadline(charges, 0, new Date('2026-12-11T00:59:59Z')).status, 'due');
+ assert.equal(riderFeeDeadline(charges, 499, new Date(due)).status, 'grace');
+ assert.equal(riderFeeDeadline(charges, 0, new Date('2026-12-12T01:00:00Z')).status, 'overdue');
+ assert.equal(riderFeeDeadline(charges, 500, new Date(due)).dueAt, '2026-12-11T13:00:00.000Z');
+ assert.equal(riderFeeDeadline(charges, 1000, new Date(due)), null);
+ assert.equal(riderFeeDeadline([{ amountCents: 500, startedAt: null }], 0), null);
+});
+
 test('cash activity splits confirmed cash into rider earnings and saved fees with exact centavos', async () => {
  const legacyFare = { pricingVersion: '2026-11-12', baseFare: 50, distanceFare: 4, weightFare: 0, surgeFare: 0, minimumAdjustment: 0, roundingAdjustment: 1, transportFare: 55, bookingFee: 5, totalFare: 60 };
  const currentFare = { pricingVersion: '2026-11-24', baseFare: 50, distanceFare: 2.35, weightFare: 0, surgeFare: 0, minimumAdjustment: 0, transportFare: 52.35, bookingFee: 5, totalFare: 57.35 };
@@ -77,6 +91,7 @@ test('cash activity splits confirmed cash into rider earnings and saved fees wit
  let queries = 0;
  const cashFees = load('src/lib/rider-cash-fees.ts', {
   './fare-policy': require('./helpers/fare-policy.cjs'), './payment-policy': policy,
+  './rider-fee-deadline': { riderFeeDeadline }, './rider-fee-xendit-ledger': {},
  });
  const tx = { booking: { findMany: async ({ where }) => {
    queries++;
@@ -87,6 +102,10 @@ test('cash activity splits confirmed cash into rider earnings and saved fees wit
    assert.equal(where.OR[0].customerPaidAt.not, null);
    assert.equal(where.OR[0].riderReceivedAt.not, null);
    return bookings;
+ } }, bookingEvent: { findMany: async ({ where }) => {
+   assert.equal(where.riderId, 'rider-a');
+   assert.equal(where.toStatus, 'IN_TRANSIT');
+   return [];
  } }, riderFeeRemittance: {
   aggregate: async ({ where }) => { assert.equal(where.riderId, 'rider-a'); return { _sum: { amount: '4.33' } }; },
   findMany: async ({ where, take }) => {
@@ -111,7 +130,7 @@ test('cash activity splits confirmed cash into rider earnings and saved fees wit
  const response = await api.GET(request);
  assert.equal(response.headers.get('cache-control'), 'private, no-store');
  assert.deepEqual(await response.json(), {
-   collected: 154.36, riderEarnings: 144.36, rewardCredits: 0, bookingFees: 10, remitted: 4.33, outstanding: 5.67, credit: 0, faresNeedingReview: 2, hasMoreHistory: false,
+   collected: 154.36, riderEarnings: 144.36, rewardCredits: 0, bookingFees: 10, remitted: 4.33, outstanding: 5.67, deadline: null, credit: 0, faresNeedingReview: 2, hasMoreHistory: false,
    history: [{ id: 'entry-1', amount: 4.33, reference: 'RECEIPT-1', reason: null, createdAt: '2026-11-30T01:00:00.000Z', reversalOf: null, reversed: false }],
  });
 });
