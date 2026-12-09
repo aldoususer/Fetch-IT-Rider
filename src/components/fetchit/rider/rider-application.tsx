@@ -17,9 +17,9 @@ import { readApplicationJson } from '@/lib/application-client-response';
 import { AuthView } from '../shared/auth-view';
 
 type Doc = { id: string; kind: string; current: boolean; status: string; reason?: string; originalName?: string | null; mimeType?: string };
-import { RiderCoveragePicker } from "./rider-coverage-picker";
+import { RiderCoveragePicker, RiderCoverageSummary } from "./rider-coverage-picker";
 
-type Application = { user?: { riderCoverageAreas?: string[] }; uploadContext: string; isDemo: boolean; id: string; version: number; status: string; vehicleClass: string; services: string[]; fields: Fields; fieldReviews: Record<string, Review>; documents: Doc[]; emailVerifiedAt?: string; orientationAt?: string; orientationVenue?: string; orientationInstructions?: string; emails: { id: string; kind: string; status: string }[] };
+type Application = { coverageEditable?: boolean; user?: { riderCoverageAreas?: string[] }; uploadContext: string; isDemo: boolean; id: string; version: number; status: string; vehicleClass: string; services: string[]; fields: Fields; fieldReviews: Record<string, Review>; documents: Doc[]; emailVerifiedAt?: string; orientationAt?: string; orientationVenue?: string; orientationInstructions?: string; emails: { id: string; kind: string; status: string }[] };
 const label = (s: string) => s.replaceAll("_", " ").toLowerCase().replace(/^./, c => c.toUpperCase());
 const endpoint = "/api/rider/application";
 export function RiderApplicationBoundary() {
@@ -157,7 +157,7 @@ export function RiderApplicationBoundary() {
   async function request(body: Record<string, unknown>) {
     if (sessionExpired) throw new Error('Sign in again to continue your rider application.');
     mutationVersion.current++;
-    const res = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: applicationRef.current?.version, ...body, ...((body.action === "save" || body.action === "submit") && { coverageAreas }) }) });
+    const res = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: applicationRef.current?.version, ...body, ...(applicationRef.current?.coverageEditable && (body.action === "save" || body.action === "submit") && { coverageAreas }) }) });
     if (requireSignIn(res)) throw new Error('Sign in again to continue your rider application.');
     const result = await readApplicationJson(res);
     if (body.action === "send-code" && (res.ok || res.status === 429)) {
@@ -264,7 +264,7 @@ export function RiderApplicationBoundary() {
       {step === 1 && <section className="ra-card">
         <fieldset><legend>Vehicle</legend><div className="ra-vehicle-options">{[["MOTORCYCLE", "Motorcycle"], ["TRICYCLE", "Tricycle"], ["SEDAN", "Car"]].map(([value, name]) => <label key={value} className={`ra-choice ${vehicle === value ? "is-selected" : ""}`}><input type="radio" name="application-vehicle" value={value} checked={vehicle === value} disabled={!editable || app.status !== "DRAFT" || busy} onChange={() => setVehicle(value)}/><strong>{name}</strong></label>)}</div></fieldset>
         <fieldset><legend>Services</legend><div className="ra-service-options">{["DELIVERY", "RIDE"].map(service => <label className={`ra-choice ${services.includes(service) ? "is-selected" : ""}`} key={service} data-service={service}><input type="checkbox" disabled={!editable || app.status !== "DRAFT" || busy} checked={services.includes(service)} onChange={e => setServices(e.target.checked ? ["DELIVERY", "RIDE"].filter(s => s === service || services.includes(s)) : services.filter(s => s !== service))}/><strong><RiderServiceBadge type={service} plural/></strong></label>)}</div></fieldset>
-        <RiderCoveragePicker selected={coverageAreas} onChange={setCoverageAreas} disabled={!editable || busy}/>
+        {app.coverageEditable ? <RiderCoveragePicker selected={coverageAreas} onChange={setCoverageAreas} disabled={busy}/> : <RiderCoverageSummary selected={coverageAreas} showContact/>}
         <p className="ra-help">Choose one or both services. Each requires approval.</p>
         <details className="ra-step-help"><summary>Passenger requirements</summary><p>Permits and operating areas depend on your vehicle and location.</p></details>
       </section>}
@@ -291,7 +291,7 @@ export function RiderApplicationBoundary() {
         })}{editable && <button onClick={() => setExtra(!extra)}>{extra ? "Hide additional slots" : "Additional medical / drug-test documents, if requested"}</button>}</section>}
       {step === 4 && <>
         {editable && <button disabled={busy || hasUploads} onClick={() => setPopup({ kind: 'requirements', issues })}>{issues.length ? `Review ${issues.length} missing or flagged items` : 'Check requirements'}</button>}
-        <section className="ra-card"><div className="ra-section-heading"><h3>Vehicle & services</h3>{editable && <button disabled={busy || hasUploads} onClick={() => void goTo(1)}>Edit</button>}</div><div className="rd-service-list"><strong>{vehicleName}</strong>{services.map(service => <RiderServiceBadge key={service} type={service} plural/>)}</div><RiderCoveragePicker selected={coverageAreas} disabled onChange={() => {}}/><p className="ra-help">{email} · {app.emailVerifiedAt ? "Email verified" : "Email verification pending"}</p></section>
+        <section className="ra-card"><div className="ra-section-heading"><h3>Vehicle & services</h3>{editable && <button disabled={busy || hasUploads} onClick={() => void goTo(1)}>Edit</button>}</div><div className="rd-service-list"><strong>{vehicleName}</strong>{services.map(service => <RiderServiceBadge key={service} type={service} plural/>)}</div><RiderCoverageSummary selected={coverageAreas}/><p className="ra-help">{email} · {app.emailVerifiedAt ? "Email verified" : "Email verification pending"}</p></section>
         {Object.entries(SECTION_FIELDS).map(([section, keys]) => <section className="ra-card" key={section}><div className="ra-section-heading"><h3>{label(section)}</h3>{editable && <button disabled={busy || hasUploads} onClick={() => void goTo(2)}>Edit {label(section).toLowerCase()}</button>}</div><dl className="ra-review-grid">{visibleFields(keys, vehicle, services).map(key => <div key={key}><dt>{FIELD_LABELS[key]}</dt><dd>{key === "ownership" ? ({ OWNER: "Registered owner", BORROWED: "Borrowed / operated for someone else", PURCHASED: "Registration transfer pending" }[fields[key]] ?? "Not provided") : fields[key] || "Not provided"}</dd></div>)}</dl></section>)}
         <section className="ra-card"><div className="ra-section-heading"><h3>Documents</h3><button disabled={busy || hasUploads} onClick={() => void goTo(3)}>{editable ? "Edit documents" : "View documents"}</button></div><ul className="ra-doc-summary">{documents.map(kind => <li key={kind}><span>{DOCUMENT_LABELS[kind]}</span><span>{app.documents.some(d => d.current && d.kind === kind && d.status !== "NEEDS_CORRECTION") ? "✓ Uploaded" : "Needs attention"}</span></li>)}</ul></section>
       </>}

@@ -8,7 +8,7 @@ import { liveApprovalWhere, validOperatingZone } from "./rider-eligibility";
 export type ApplicationActor = { id: string; name: string; role: string };
 export const canReviewApplications = (role: string) => ["ADMIN", "SAFETY", "SUPERADMIN"].includes(role);
 export const canActivateApplications = (role: string) => ["ADMIN", "SUPERADMIN"].includes(role);
-const detail = { documents: { orderBy: { createdAt: "desc" as const } }, events: { orderBy: { createdAt: "desc" as const }, take: 80 }, emails: { orderBy: { createdAt: "desc" as const }, take: 20 }, user: { select: { id: true, name: true, email: true, isBanned: true, riderCoverageAreas: true } } };
+const detail = { documents: { orderBy: { createdAt: "desc" as const } }, events: { orderBy: { createdAt: "desc" as const }, take: 80 }, emails: { orderBy: { createdAt: "desc" as const }, take: 20 }, user: { select: { id: true, name: true, email: true, isBanned: true, riderCoverageAreas: true, _count: { select: { riderApprovals: true } } } }, _count: { select: { events: { where: { action: "SUBMITTED" } } } } };
 export const applicationDetail = detail;
 export type ApplicationDetail = Prisma.RiderApplicationGetPayload<{ include: typeof detail }>;
 // Different slots can upload concurrently, while edits to the application context
@@ -20,8 +20,12 @@ export function applicationUploadContext(app: Pick<RiderApplication, 'status' | 
 export function applicationFilename(value: string) {
   return value.split(/[\\/]/).pop()!.normalize('NFC').replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, 160) || 'Uploaded document';
 }
+function coverageEditable(app: ApplicationDetail) {
+  return app.status === "DRAFT" && !app.submittedAt && !app._count.events && !app.user._count.riderApprovals;
+}
 export function publicApplication(app: ApplicationDetail, staff = false) {
-  return { ...app, uploadContext: applicationUploadContext(app), documents: app.documents.map(({ pathname: _path, ...doc }) => doc), emails: app.emails.map(({ payload: _payload, recipient: _recipient, ...email }) => email), events: staff ? app.events : app.events.map(({ details: _details, ...event }) => event) };
+  const { _count: _submissionCount, user: { _count: _approvalCount, ...user }, ...application } = app;
+  return { ...application, user, coverageEditable: coverageEditable(app), uploadContext: applicationUploadContext(app), documents: app.documents.map(({ pathname: _path, ...doc }) => doc), emails: app.emails.map(({ payload: _payload, recipient: _recipient, ...email }) => email), events: staff ? app.events : app.events.map(({ details: _details, ...event }) => event) };
 }
 export async function ensureApplication(userId: string) {
   const existing = await db.riderApplication.findUnique({ where: { userId, user: { is: { role: "RIDER", isBanned: false } } }, include: detail });
@@ -72,7 +76,12 @@ export async function saveApplication(userId: string, body: Record<string, unkno
     if (body.coverageAreas !== undefined) {
       const riderCoverageAreas = parseRiderCoverage(body.coverageAreas);
       if (!riderCoverageAreas) throw new ApplicationError("Choose at least one valid service area.");
-      await tx.user.updateMany({ where: { id: userId, role: "RIDER", isBanned: false }, data: { riderCoverageAreas } });
+      const changed = riderCoverageAreas.length !== app.user.riderCoverageAreas.length || riderCoverageAreas.some(area => !app.user.riderCoverageAreas.includes(area));
+      if (changed) {
+        if (!coverageEditable(app)) throw new ApplicationError("Contact a Fetch-It admin to change your service coverage.", 409);
+        const saved = await tx.user.updateMany({ where: { id: userId, role: "RIDER", isBanned: false }, data: { riderCoverageAreas } });
+        if (!saved.count) throw new ApplicationError("Rider account unavailable.", 403);
+      }
     }
     const fields = normalizeFields(body.fields);
     validateSelection(body.vehicleClass, body.services);

@@ -4,6 +4,15 @@ import data from "@/lib/rider-coverage-data.json";
 
 const options = data.areas.map(({ id, name }) => ({ id, name }));
 
+export function RiderCoverageSummary({ selected, showContact = false }: { selected: string[]; showContact?: boolean }) {
+  const names = options.filter(area => selected.includes(area.id)).map(area => area.name);
+  return <div className="space-y-1">
+    <h3 className="text-sm font-semibold">Service coverage</h3>
+    <p className="text-sm">{names.join(", ")}</p>
+    {showContact && <p className="text-sm text-muted-foreground">Contact a Fetch-It admin to change your coverage.</p>}
+  </div>;
+}
+
 export function RiderCoveragePicker({ selected, disabled, onChange }: {
   selected: string[];
   disabled?: boolean;
