@@ -33,7 +33,7 @@ async function chooseRiders(db: PrismaClient, booking: Booking, radiusKm: number
   const now = new Date();
   const { start, end } = philippineDay(now);
   const completedHistory: Prisma.BookingWhereInput = {
-    status: 'DELIVERED', type: booking.type, deliveredAt: { gte: start, lt: end },
+    status: 'DELIVERED', deliveredAt: { gte: start, lt: end },
   };
   const latitudeRange = radiusKm / 110, longitudeRange = latitudeRange / Math.max(.01, Math.cos(booking.pickupLat * Math.PI / 180));
   const riders = await db.user.findMany({ where: { role: 'RIDER', isBanned: false, id: { notIn: booking.excludedRiderIds },
@@ -119,14 +119,11 @@ export async function advanceAutomaticMatching(db: PrismaClient, bookingId: stri
       await tx.booking.update({ where: { id: bookingId }, data: { status: 'MATCHED', riderId: candidate.id, matchedAt: now, assignmentExpiresAt: until } });
       await tx.riderPresence.update({ where: { userId: candidate.id }, data: { lastOfferAt: now } });
       const ranking = candidates.every(rider => rider.pickupEtaSeconds !== null) ? 'ROAD_ETA' : 'DISTANCE';
-      const service = booking.type === 'DELIVERY' ? 'deliveries' : 'passenger rides';
-      const priority = `fewer completed ${service} today (PH time)`;
+      const pickupMetric = ranking === 'ROAD_ETA' ? 'pickup road ETA' : 'pickup distance';
       await tx.autoDispatch.update({ where: { bookingId }, data: {
         phase: 'OFFERED', attempts: { increment: 1 }, nextAt: until,
         pickupEtaSeconds: ranking === 'ROAD_ETA' ? candidate.pickupEtaSeconds : null, ranking,
-        lastReason: ranking === 'ROAD_ETA'
-          ? `Prioritized ${priority}, then location freshness, pickup road ETA and waiting time.`
-          : `Prioritized ${priority}, then location freshness, pickup distance and waiting time.`,
+        lastReason: `Prioritized fewer completed jobs today (PH time). Riders at the same location with tied totals were ordered by time since their last offer. Other ties used location freshness, ${pickupMetric} and waiting time.`,
       } });
       await recordBookingEvent(tx, bookingId, actor, { action: dispatch.attempts ? 'REASSIGNED' : 'ASSIGNED', fromStatus: 'PENDING', toStatus: 'MATCHED', riderId: candidate.id, reason: 'Exclusive nearby-rider offer. Rider acceptance is still required.' });
       return;

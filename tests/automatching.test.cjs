@@ -16,7 +16,7 @@ test('a rider with fewer completed bookings gets shortlisted ahead of three clos
  ],fix(),5,now);
  assert.deepEqual(Array.from(result,rider=>rider.id),['new-rider','busy-history-a','busy-history-b']);
 });
-const candidate=(id,distance,eta,age=0,wait=60000,completedBookings=0)=>({id,lat:16,lng:120,locationAt:new Date(now-age),waitingSince:new Date(now-wait),distanceMeters:distance,pickupEtaSeconds:eta,completedBookings});
+const candidate=(id,distance,eta,age=0,wait=60000,completedBookings=0)=>({id,lat:16+distance/111195,lng:120,locationAt:new Date(now-age),waitingSince:new Date(now-wait),distanceMeters:distance,pickupEtaSeconds:eta,completedBookings});
 test('completed bookings are the first ranking rule with a road ETA or distance fallback',()=>{
  for(const eta of [420,null]){
   const result=policy.rankRiders([candidate('five-jobs',500,60,0,60000,5),candidate('zero-jobs',1500,eta,90000,1000,0)],now);
@@ -26,6 +26,90 @@ test('completed bookings are the first ranking rule with a road ETA or distance 
 test('road ETA can correctly prefer a farther rider with a direct road',()=>{const result=policy.rankRiders([candidate('across-river',500,900),candidate('direct-road',1500,180)],now);assert.equal(result[0].id,'direct-road');});
 test('routing outage uses comparable distance units for every rider',()=>{const result=policy.rankRiders([candidate('partial-route',1500,10),candidate('near-no-route',500,null)],now);assert.equal(result[0].id,'near-no-route');});
 test('fresh GPS takes priority and similar pickup times favour the longest-waiting rider',()=>{assert.equal(policy.rankRiders([candidate('older',100,10,90000),candidate('fresh',500,60)],now)[0].id,'fresh');assert.equal(policy.rankRiders([candidate('recent-offer',500,100,0,1000),candidate('waiting',550,105,0,60000)],now)[0].id,'waiting');});
+test('same-position riders with tied totals take each other’s slots in last-offer order', () => {
+  const longestWait = candidate('longest-wait', 500, 90, 90000, 120000, 9);
+  const recentOffer = candidate('recent-offer', 500, 90, 0, 1000, 9);
+  const elsewhere = candidate('elsewhere', 100, 30, 90000, 60000, 9);
+  const fewerJobs = candidate('fewer-jobs', 500, 90, 0, 1000, 8);
+  for (const useRoadEta of [true, false]) {
+    const riders = [recentOffer, elsewhere, longestWait, fewerJobs].map(rider =>
+      useRoadEta ? rider : { ...rider, pickupEtaSeconds: null }
+    );
+    assert.deepEqual(Array.from(policy.rankRiders(riders, now), rider => rider.id),
+      ['fewer-jobs', 'longest-wait', 'elsewhere', 'recent-offer']);
+  }
+});
+
+test('a same-position shortlist uses the last offer time before the three-rider limit', () => {
+  const riders = [1000, 2000, 3000, 4000].map(wait => {
+    const rider = nearby(String(wait), 0, 9);
+    rider.riderPresence.lastOfferAt = new Date(now - wait);
+    return rider;
+  });
+  assert.deepEqual(Array.from(policy.shortlistRiders(riders, fix(), 5, now), rider => rider.id),
+    ['4000', '3000', '2000']);
+});
+
+test('ride and delivery workers both count all completed jobs for the Philippine day', async () => {
+  const { cancellationDay } = require('./helpers/cancellation-policy.cjs');
+  const { start, end } = cancellationDay(new Date(now));
+  const counts = (type, count) => Array.from({ length: count }, () => ({
+    type, status: 'DELIVERED', deliveredAt: new Date(now),
+  }));
+  const runOffer = async (type, firstHistory, secondHistory) => {
+    const booking = { id: 'job', type, status: 'PENDING', paymentMethod: 'CASH',
+      pickupLat: fix().lat, pickupLng: fix().lng, vehicleClass: 'SEDAN', excludedRiderIds: [] };
+    const dispatch = { phase: 'SEARCHING', workerToken: 'worker', workerUntil: new Date(now + 60000), attempts: 0 };
+    let offered;
+    const presence = wait => ({ ...fix(), lastOfferAt: new Date(now - wait) });
+    const tx = {
+      $queryRaw: async () => [],
+      booking: { findUnique: async () => booking, update: async ({ data }) => { offered = data.riderId; } },
+      autoDispatch: { findUnique: async () => dispatch, update: async () => {} },
+      riderPresence: { findUnique: async () => fix(), update: async () => {} },
+      customerPushSubscription: { findFirst: async () => ({ id: 'subscription' }) },
+    };
+    const db = {
+      ...tx, $transaction: fn => fn(tx), platformConfig: { findUnique: async () => null },
+      user: { findMany: async ({ where, select }) => {
+        assert.equal(where.riderApprovals.some.service, type);
+        const filter = select._count.select.bookingsAsRider.where;
+        assert.equal(filter.status, 'DELIVERED');
+        assert.equal(filter.deliveredAt.gte.getTime(), start.getTime());
+        assert.equal(filter.deliveredAt.lt.getTime(), end.getTime());
+        return [firstHistory, secondHistory].map((history, index) => ({
+          id: index === 0 ? 'first' : 'second', riderApprovals: [{}],
+          riderPresence: presence(index === 0 ? 1000 : 60000),
+          _count: { bookingsAsRider: history.filter(job =>
+            job.status === filter.status && (!filter.type || job.type === filter.type) &&
+            job.deliveredAt >= filter.deliveredAt.gte && job.deliveredAt < filter.deliveredAt.lt
+          ).length },
+        }));
+      } },
+    };
+    const worker = load('src/lib/automatching.ts', {
+      'node:crypto': require('node:crypto'), './eta-policy': {}, './road-routing': roads,
+      './matching-policy': policy, './rider-eligibility': { liveApprovalWhere: () => ({}), approvalCoversRoute: () => true },
+      './platform-policy': { defaultPlatformSettings: () => ({
+        automatchingEnabled: true, matchingRadiusKm: 5, matchingMaxOffers: 3, matchingOfferSeconds: 45,
+      }) },
+      './job-expiry': { requestHasExpired: () => false }, './rider-cancellation-policy': { cancellationDay },
+      './road-routing-service': { routingEnabled: () => false }, './dispatch': { reserveAvailableRider: async () => {} },
+      './booking-events': { recordBookingEvent: async () => {} }, './rider-push-tasks': {},
+    });
+    await worker.advanceAutomaticMatching(db, booking.id, dispatch.workerToken);
+    return offered;
+  };
+
+  assert.equal(await runOffer('RIDE', counts('DELIVERY', 12), counts('RIDE', 2)), 'second');
+  assert.equal(await runOffer('DELIVERY', counts('RIDE', 12), counts('DELIVERY', 2)), 'second');
+
+  const first = [...counts('RIDE', 5), ...counts('DELIVERY', 4)];
+  const second = [...counts('RIDE', 4), ...counts('DELIVERY', 5)];
+  assert.equal(await runOffer('RIDE', first, second), 'second');
+  assert.equal(await runOffer('DELIVERY', first, second), 'second');
+});
+
 class RiderError extends Error{constructor(message,status=400){super(message);this.status=status;}}
 function statusHarness({subscription=true,role='RIDER'}={}){let online=false,writes=0,scheduled=0;const tx={$queryRaw:async()=>[],riderProfile:{findUnique:async()=>({vehicleClass:'SEDAN'})},customerPushSubscription:{findFirst:async()=>subscription?{id:'sub'}:null},riderPresence:{findUnique:async()=>null,upsert:async({update})=>{writes++;online=update.isOnline;return{isOnline:online};}}};const api=load('src/app/api/rider/status/route.ts',{'@/lib/rider-eligibility':{approvedServices:async()=>['RIDE']},'next/server':{NextResponse:{json:(body,opts)=>Response.json(body,opts)}},'@/lib/db':{db:{$transaction:fn=>fn(tx)}},'@/lib/session':{getSession:async()=>({uid:'rider',role})},'@/lib/rider-access':{requireRider:async s=>{if(s.role!=='RIDER')throw new RiderError('Forbidden',403);return s;},RiderError,riderErrorResponse:e=>Response.json({error:e.message},{status:e.status||400})},'next/headers':{cookies:async()=>({get:()=>({value:'device'})})},'@/lib/matching-policy':policy,'@/lib/push-delivery':{schedulePushDelivery:()=>scheduled++}});return{run:body=>api.POST({headers:new Headers(),nextUrl:new URL('https://rider.test'),json:async()=>body}),get online(){return online;},get writes(){return writes;},get scheduled(){return scheduled;}};}
 test('refused notifications, missing subscription or invalid GPS leave the rider offline',async()=>{for(const [options,body]of [[{}, {online:true,notificationPermission:'denied',location:{lat:16,lng:120,accuracy:10,capturedAt:Date.now()}}],[{subscription:false},{online:true,notificationPermission:'granted',location:{lat:16,lng:120,accuracy:10,capturedAt:Date.now()}}],[{}, {online:true,notificationPermission:'granted'}]]){const h=statusHarness(options),response=await h.run(body);assert(response.status>=400);assert.equal(h.online,false);assert.equal(h.writes,0);assert.equal(h.scheduled,0);}});

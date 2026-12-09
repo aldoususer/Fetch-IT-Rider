@@ -39,6 +39,10 @@ type NearbyRider = {
   riderPresence: (MatchingFix & { onlineAt: Date | null; lastOfferAt: Date | null }) | null;
 };
 
+function compareWaitingTime(a: RankedRider, b: RankedRider) {
+  return a.waitingSince.getTime() - b.waitingSince.getTime() || a.id.localeCompare(b.id);
+}
+
 export function shortlistRiders(riders: NearbyRider[], pickup: RoutePoint, radiusKm: number, now = Date.now()): RankedRider[] {
   return riders.flatMap(rider => {
     const fix = rider.riderPresence;
@@ -52,8 +56,7 @@ export function shortlistRiders(riders: NearbyRider[], pickup: RoutePoint, radiu
   }).sort((a, b) =>
     a.completedBookings - b.completedBookings ||
     a.distanceMeters - b.distanceMeters ||
-    a.waitingSince.getTime() - b.waitingSince.getTime() ||
-    a.id.localeCompare(b.id)
+    compareWaitingTime(a, b)
   ).slice(0, 3);
 }
 export function rankRiders(riders: RankedRider[], now = Date.now()) {
@@ -64,13 +67,28 @@ export function rankRiders(riders: RankedRider[], now = Date.now()) {
   const tier = (rider: RankedRider) => Number(now - rider.locationAt.getTime() > 60_000);
   const minimum = [0, 1].map(value => Math.min(...riders.filter(rider => tier(rider) === value).map(metric)));
   const bucket = (rider: RankedRider) => Math.floor((metric(rider) - minimum[tier(rider)]) / (byRoad ? 30 : 100));
-  return [...riders].sort((a, b) => {
-    return a.completedBookings - b.completedBookings ||
-      tier(a) - tier(b) ||
-      bucket(a) - bucket(b) ||
-      a.waitingSince.getTime() - b.waitingSince.getTime() ||
-      a.id.localeCompare(b.id);
+  const ranked = [...riders].sort((a, b) =>
+    a.completedBookings - b.completedBookings ||
+    tier(a) - tier(b) ||
+    bucket(a) - bucket(b) ||
+    compareWaitingTime(a, b)
+  );
+
+  // Reorder only the slots held by riders tied at the same GPS position.
+  // This preserves the ranking of riders at other positions.
+  const positionsByLocation = new Map<string, number[]>();
+  ranked.forEach((rider, index) => {
+    const key = `${rider.completedBookings}:${rider.lat}:${rider.lng}`;
+    const positions = positionsByLocation.get(key);
+    if (positions) positions.push(index);
+    else positionsByLocation.set(key, [index]);
   });
+  for (const positions of positionsByLocation.values()) {
+    if (positions.length < 2) continue;
+    const byWaitingTime = positions.map(index => ranked[index]).sort(compareWaitingTime);
+    positions.forEach((index, offset) => { ranked[index] = byWaitingTime[offset]; });
+  }
+  return ranked;
 }
 
 export function availableRequestWhere(riderId: string, now = new Date()): Prisma.BookingWhereInput {
