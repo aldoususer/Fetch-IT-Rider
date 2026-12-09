@@ -1,7 +1,7 @@
 import { bookingTransaction } from "./booking-transaction";
 import { scheduleReceiptDelivery } from "./receipt-email";
 import type { Booking, Prisma, PrismaClient, PaymentStatus } from "@prisma/client";
-import { amountInCents, cashConfirmationAvailable, cashDueForBooking, confirmationsMatch, deliveryCashCompletionError, isDemoPayment, rewardCoversFare } from "./payment-policy";
+import { canReviewCashPaymentStatus, amountInCents, cashConfirmationAvailable, cashDueForBooking, confirmationsMatch, deliveryCashCompletionError, isDemoPayment, rewardCoversFare } from "./payment-policy";
 
 export class PaymentError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -103,6 +103,9 @@ export async function reviewPayment(db: PrismaClient, id: string, actor: Actor, 
     await tx.$queryRaw`SELECT "id" FROM "Booking" WHERE "id" = ${id} FOR UPDATE`;
     const booking = await tx.booking.findUnique({ where: { id } });
     if (!booking) throw new PaymentError("Booking not found.", 404);
+    if (booking.paymentMethod === "CASH" && !canReviewCashPaymentStatus(booking.status, status)) {
+      throw new PaymentError("A completed cash booking can only be marked paid or refunded.", 409);
+    }
     const suppliedReference = typeof body.reference === "string" ? body.reference.trim() : "";
     if (isDemoPayment(booking.paymentMethod) && (status !== "REFUNDED" || booking.paymentStatus !== "PAID" || booking.status !== "DELIVERED" || booking.demoPayoutAt)) throw new PaymentError("Online payments are controlled by checkout. Cancel an active booking to refund it, or record a test refund for a completed paid booking before its payout.", 409);
     if (status === booking.paymentStatus && (!suppliedReference || suppliedReference === booking.paymentReference)) return booking;
