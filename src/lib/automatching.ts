@@ -54,11 +54,19 @@ async function chooseRiders(db: PrismaClient, booking: Booking, radiusKm: number
   const eligible = riders.filter(rider => (!rider.authInvalidBefore || rider.pushSubscriptions.some(subscription => subscription.updatedAt > rider.authInvalidBefore!)) && rider.riderApprovals.some(approval => approvalCoversRoute(approval, booking)));
   const pickup = { lat: booking.pickupLat, lng: booking.pickupLng };
   const feePauses = await readRiderFeeOfferPauses(db, eligible.map(rider => rider.id), now);
-  const candidates = shortlistRiders(eligible.filter(rider => !feePauses.has(rider.id)).map(rider => ({
+  const available = eligible.filter(rider => !feePauses.has(rider.id));
+  const ratings = available.length < 2 ? [] : await db.customerReview.groupBy({
+    by: ['riderId'],
+    where: { riderId: { in: available.map(rider => rider.id) }, booking: { type: booking.type, status: 'DELIVERED' } },
+    _avg: { rating: true },
+  });
+  const ratingsByRider = new Map(ratings.map(row => [row.riderId, row._avg.rating]));
+  const candidates = shortlistRiders(available.map(rider => ({
     id: rider.id,
     riderPresence: rider.riderPresence,
     completedBookings: rider._count.bookingsAsRider,
-  })), pickup, radiusKm);
+    serviceRating: ratingsByRider.get(rider.id) ?? null,
+  })), pickup, radiusKm, now.getTime());
   if (routingEnabled()) {
     // Three bounded calls at most, outside database locks. The routing service
     // shares the existing ORS quota and cache; no extra paid API is introduced.
@@ -135,7 +143,7 @@ export async function advanceAutomaticMatching(db: PrismaClient, bookingId: stri
       await tx.autoDispatch.update({ where: { bookingId }, data: {
         phase: 'OFFERED', attempts: { increment: 1 }, nextAt: until,
         pickupEtaSeconds: ranking === 'ROAD_ETA' ? candidate.pickupEtaSeconds : null, ranking,
-        lastReason: `Prioritized fewer completed jobs today (PH time). Riders at the same location with tied totals were ordered by time since their last offer. Other ties used location freshness, ${pickupMetric} and waiting time.`,
+        lastReason: `Prioritized fewer completed jobs today (PH time), location freshness and ${pickupMetric}. Ties at the same location or with similar pickup estimates considered the rating for this service, then time since the last offer.`,
       } });
       await recordBookingEvent(tx, bookingId, actor, { action: dispatch.attempts ? 'REASSIGNED' : 'ASSIGNED', fromStatus: 'PENDING', toStatus: 'MATCHED', riderId: candidate.id, reason: 'Exclusive nearby-rider offer. Rider acceptance is still required.' });
       return;

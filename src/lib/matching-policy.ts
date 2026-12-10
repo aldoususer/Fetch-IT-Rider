@@ -31,11 +31,13 @@ export type RankedRider = {
   distanceMeters: number;
   pickupEtaSeconds: number | null;
   completedBookings: number;
+  serviceRating: number | null;
 };
 
 type NearbyRider = {
   id: string;
   completedBookings: number;
+  serviceRating: number | null;
   riderPresence: (MatchingFix & { onlineAt: Date | null; lastOfferAt: Date | null }) | null;
 };
 
@@ -43,30 +45,62 @@ function compareWaitingTime(a: RankedRider, b: RankedRider) {
   return a.waitingSince.getTime() - b.waitingSince.getTime() || a.id.localeCompare(b.id);
 }
 
+function pickupBands(riders: RankedRider[], now: number, byRoad: boolean) {
+  const metric = (rider: RankedRider) => byRoad ? rider.pickupEtaSeconds! : rider.distanceMeters;
+  const tier = (rider: RankedRider) => Number(now - rider.locationAt.getTime() > 60_000);
+  const minimum = [0, 1].map(value => Math.min(...riders.filter(rider => tier(rider) === value).map(metric)));
+  const bucket = (rider: RankedRider) => Math.floor((metric(rider) - minimum[tier(rider)]) / (byRoad ? 30 : 100));
+  return { tier, bucket, key: (rider: RankedRider) => `${rider.completedBookings}:${tier(rider)}:${bucket(rider)}` };
+}
+
+const samePosition = (rider: RankedRider) => `${rider.completedBookings}:${rider.lat}:${rider.lng}`;
+
+function reorderTies(ranked: RankedRider[], keyFor: (rider: RankedRider) => string | null, compare: (a: RankedRider, b: RankedRider) => number) {
+  const slots = new Map<string, number[]>();
+  ranked.forEach((rider, index) => {
+    const key = keyFor(rider);
+    if (key === null) return;
+    const positions = slots.get(key);
+    if (positions) positions.push(index);
+    else slots.set(key, [index]);
+  });
+  for (const positions of slots.values()) {
+    if (positions.length < 2) continue;
+    const ordered = positions.map(index => ranked[index]).sort(compare);
+    positions.forEach((index, offset) => { ranked[index] = ordered[offset]; });
+  }
+}
+
+function preferServiceRatings(ranked: RankedRider[], keyFor: (rider: RankedRider) => string) {
+  // Unrated riders retain their slots. A missing review is not a low score.
+  reorderTies(ranked, rider => rider.serviceRating == null ? null : keyFor(rider),
+    (a, b) => b.serviceRating! - a.serviceRating!);
+}
+
 export function shortlistRiders(riders: NearbyRider[], pickup: RoutePoint, radiusKm: number, now = Date.now()): RankedRider[] {
-  return riders.flatMap(rider => {
+  const ranked = riders.flatMap(rider => {
     const fix = rider.riderPresence;
     if (!usableMatchingLocation(fix, now)) return [];
     const point = { lat: fix!.lat!, lng: fix!.lng! }, distance = distanceMeters(point, pickup);
     return distance <= radiusKm * 1000 ? [{
       id: rider.id, ...point, locationAt: fix!.locationAt!,
       waitingSince: fix!.lastOfferAt ?? fix!.onlineAt ?? new Date(0),
-      distanceMeters: distance, pickupEtaSeconds: null, completedBookings: rider.completedBookings,
+      distanceMeters: distance, pickupEtaSeconds: null, completedBookings: rider.completedBookings, serviceRating: rider.serviceRating,
     }] : [];
   }).sort((a, b) =>
     a.completedBookings - b.completedBookings ||
     a.distanceMeters - b.distanceMeters ||
     compareWaitingTime(a, b)
-  ).slice(0, 3);
+  );
+  preferServiceRatings(ranked, pickupBands(ranked, now, false).key);
+  preferServiceRatings(ranked, samePosition);
+  return ranked.slice(0, 3);
 }
 export function rankRiders(riders: RankedRider[], now = Date.now()) {
   // Compare road ETA only when every remaining candidate has a route. Never
   // compare metres with seconds or pretend an estimate uses live traffic.
   const byRoad = riders.length > 0 && riders.every(rider => rider.pickupEtaSeconds !== null);
-  const metric = (rider: RankedRider) => byRoad ? rider.pickupEtaSeconds! : rider.distanceMeters;
-  const tier = (rider: RankedRider) => Number(now - rider.locationAt.getTime() > 60_000);
-  const minimum = [0, 1].map(value => Math.min(...riders.filter(rider => tier(rider) === value).map(metric)));
-  const bucket = (rider: RankedRider) => Math.floor((metric(rider) - minimum[tier(rider)]) / (byRoad ? 30 : 100));
+  const { tier, bucket, key } = pickupBands(riders, now, byRoad);
   const ranked = [...riders].sort((a, b) =>
     a.completedBookings - b.completedBookings ||
     tier(a) - tier(b) ||
@@ -74,20 +108,9 @@ export function rankRiders(riders: RankedRider[], now = Date.now()) {
     compareWaitingTime(a, b)
   );
 
-  // Reorder only the slots held by riders tied at the same GPS position.
-  // This preserves the ranking of riders at other positions.
-  const positionsByLocation = new Map<string, number[]>();
-  ranked.forEach((rider, index) => {
-    const key = `${rider.completedBookings}:${rider.lat}:${rider.lng}`;
-    const positions = positionsByLocation.get(key);
-    if (positions) positions.push(index);
-    else positionsByLocation.set(key, [index]);
-  });
-  for (const positions of positionsByLocation.values()) {
-    if (positions.length < 2) continue;
-    const byWaitingTime = positions.map(index => ranked[index]).sort(compareWaitingTime);
-    positions.forEach((index, offset) => { ranked[index] = byWaitingTime[offset]; });
-  }
+  reorderTies(ranked, samePosition, compareWaitingTime);
+  preferServiceRatings(ranked, key);
+  preferServiceRatings(ranked, samePosition);
   return ranked;
 }
 

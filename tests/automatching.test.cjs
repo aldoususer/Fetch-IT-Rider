@@ -4,7 +4,7 @@ const roads=load('src/lib/road-routing.ts'),policy=load('src/lib/matching-policy
 const now=Date.now(),fix=(age=0,accuracy=10)=>({lat:16.0206,lng:120.2321,locationAt:new Date(now-age),locationAccuracy:accuracy});
 test('old, imprecise, missing and future GPS cannot enter matching',()=>{for(const value of [null,fix(120001),fix(0,101),fix(0,-1),fix(-6000),{...fix(),lat:999},{...fix(),locationAt:null}])assert.equal(policy.usableMatchingLocation(value,now),false);assert.equal(policy.usableMatchingLocation(fix(119000),now),true);assert.equal(policy.usableMatchingLocation(fix(31000),now,30000),false);});
 test('online and acceptance require actual capture time and accurate coordinates',()=>{for(const value of [{}, {...fix(),accuracy:10}, {lat:16,lng:120,accuracy:500,capturedAt:now},{lat:16,lng:120,accuracy:10,capturedAt:now-31000}])assert.throws(()=>policy.onlineLocationInput(value,now));assert.equal(policy.onlineLocationInput({lat:16,lng:120,accuracy:10,capturedAt:now-1000},now).locationAt.getTime(),now-1000);});
-const nearby=(id,longitudeOffset,completedBookings=0,age=0)=>({id,completedBookings,riderPresence:{...fix(age),lng:120.2321+longitudeOffset,onlineAt:new Date(now-60000),lastOfferAt:null}});
+const nearby=(id,longitudeOffset,completedBookings=0,age=0)=>({id,completedBookings,serviceRating:null,riderPresence:{...fix(age),lng:120.2321+longitudeOffset,onlineAt:new Date(now-60000),lastOfferAt:null}});
 test('pickup shortlist excludes stale GPS and riders beyond the configured radius',()=>{
  const result=policy.shortlistRiders([nearby('far',1),nearby('stale',0,0,180000),nearby('near',.001),nearby('next',.002)],fix(),5,now);
  assert.deepEqual(Array.from(result,rider=>rider.id),['near','next']);
@@ -16,7 +16,7 @@ test('a rider with fewer completed bookings gets shortlisted ahead of three clos
  ],fix(),5,now);
  assert.deepEqual(Array.from(result,rider=>rider.id),['new-rider','busy-history-a','busy-history-b']);
 });
-const candidate=(id,distance,eta,age=0,wait=60000,completedBookings=0)=>({id,lat:16+distance/111195,lng:120,locationAt:new Date(now-age),waitingSince:new Date(now-wait),distanceMeters:distance,pickupEtaSeconds:eta,completedBookings});
+const candidate=(id,distance,eta,age=0,wait=60000,completedBookings=0)=>({id,lat:16+distance/111195,lng:120,locationAt:new Date(now-age),waitingSince:new Date(now-wait),distanceMeters:distance,pickupEtaSeconds:eta,completedBookings,serviceRating:null});
 test('completed bookings are the first ranking rule with a road ETA or distance fallback',()=>{
  for(const eta of [420,null]){
   const result=policy.rankRiders([candidate('five-jobs',500,60,0,60000,5),candidate('zero-jobs',1500,eta,90000,1000,0)],now);
@@ -50,13 +50,34 @@ test('a same-position shortlist uses the last offer time before the three-rider 
     ['4000', '3000', '2000']);
 });
 
+test('higher service ratings win comparable pickup ties without displacing unrated riders or better pickup bands', () => {
+  for (const byRoad of [true, false]) {
+    const withEta = eta => byRoad ? eta : null;
+    const low = { ...candidate('low', 525, withEta(105), 0, 120000), serviceRating: 2 };
+    const unrated = candidate('unrated', 535, withEta(110), 0, 90000);
+    const high = { ...candidate('high', 545, withEta(115), 0, 1000), serviceRating: 5 };
+    const far = { ...candidate('far', 825, withEta(155), 0, 180000), serviceRating: 5 };
+    assert.deepEqual(Array.from(policy.rankRiders([low, unrated, high, far], now), r => r.id),
+      ['high', 'unrated', 'low', 'far']);
+  }
+});
+
+test('a higher-rated colocated rider can enter the shortlist before the three-rider limit', () => {
+  const riders = [1, 2, 3, 4].map(rating => {
+    const rider = { ...nearby(String(rating), 0), serviceRating: rating };
+    rider.riderPresence.lastOfferAt = new Date(now - (5 - rating) * 1000);
+    return rider;
+  });
+  assert.deepEqual(Array.from(policy.shortlistRiders(riders, fix(), 5, now), r => r.id), ['4', '3', '2']);
+});
+
 test('ride and delivery workers both count all completed jobs for the Philippine day', async () => {
   const { cancellationDay } = require('./helpers/cancellation-policy.cjs');
   const { start, end } = cancellationDay(new Date(now));
   const counts = (type, count) => Array.from({ length: count }, () => ({
     type, status: 'DELIVERED', deliveredAt: new Date(now),
   }));
-  const runOffer = async (type, firstHistory, secondHistory, roadRoute) => {
+  const runOffer = async (type, firstHistory, secondHistory, roadRoute, scores = []) => {
     const booking = { id: 'job', type, status: 'PENDING', paymentMethod: 'CASH', updatedAt: new Date(now),
       pickupLat: fix().lat, pickupLng: fix().lng, vehicleClass: 'SEDAN', excludedRiderIds: [] };
     const dispatch = { phase: 'SEARCHING', workerToken: 'worker', workerUntil: new Date(now + 60000), attempts: 0 };
@@ -71,6 +92,14 @@ test('ride and delivery workers both count all completed jobs for the Philippine
     };
     const db = {
       ...tx, $transaction: fn => fn(tx), platformConfig: { findUnique: async () => null },
+      customerReview: { groupBy: async ({ where }) => {
+        assert.equal(where.booking.type, type);
+        assert.equal(where.booking.status, 'DELIVERED');
+        assert.deepEqual(Array.from(where.riderId.in), ['first', 'second']);
+        return scores.filter(score => score.type === type).map(score => ({
+          riderId: score.riderId, _avg: { rating: score.rating },
+        }));
+      } },
       user: { findMany: async ({ where, select }) => {
         assert.equal(where.riderApprovals.some.service, type);
         const filter = select._count.select.bookingsAsRider.where;
@@ -90,6 +119,7 @@ test('ride and delivery workers both count all completed jobs for the Philippine
     const worker = load('src/lib/automatching.ts', {
       'node:crypto': require('node:crypto'), './eta-policy': { planningTravelSeconds: (_, duration) => duration }, './road-routing': roads,
       './matching-policy': policy, './rider-eligibility': { liveApprovalWhere: () => ({}), approvalCoversRoute: () => true },
+      './rider-coverage': { bookingCoverageAreas: () => ['lingayen'] },
       './platform-policy': { defaultPlatformSettings: () => ({
         automatchingEnabled: true, matchingRadiusKm: 5, matchingMaxOffers: 3, matchingOfferSeconds: 45,
       }) },
@@ -108,6 +138,14 @@ test('ride and delivery workers both count all completed jobs for the Philippine
   const second = [...counts('RIDE', 4), ...counts('DELIVERY', 5)];
   assert.equal(await runOffer('RIDE', first, second), 'second');
   assert.equal(await runOffer('DELIVERY', first, second), 'second');
+
+  const scores = [
+    { type: 'RIDE', riderId: 'first', rating: 5 }, { type: 'RIDE', riderId: 'second', rating: 2 },
+    { type: 'DELIVERY', riderId: 'first', rating: 2 }, { type: 'DELIVERY', riderId: 'second', rating: 5 },
+  ];
+  assert.equal(await runOffer('RIDE', first, second, undefined, scores), 'first');
+  assert.equal(await runOffer('DELIVERY', first, second, undefined, scores), 'second');
+  assert.equal(await runOffer('RIDE', counts('DELIVERY', 12), counts('RIDE', 2), undefined, scores), 'second');
 
   let lookups = 0;
   const invalidRoute = async () => {

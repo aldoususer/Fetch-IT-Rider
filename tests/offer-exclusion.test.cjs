@@ -1,11 +1,11 @@
 const { test } = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript');
-function load(file, deps = {}, clock = Date) { const feeGuard = { readRiderFeeOfferPause: async () => null, readRiderFeeOfferPauses: async () => new Map() }; deps = { './rider-fee-offer-pause': feeGuard, '@/lib/rider-fee-offer-pause': feeGuard, ...deps };  const exports = {}; vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports, Date: clock, Math, Set, Promise, process: { env: {} }, require: name => { if (!(name in deps)) throw Error(name); return deps[name]; } }); return exports; }
+function load(file, deps = {}, clock = Date) { const feeGuard = { readRiderFeeOfferPause: async () => null, readRiderFeeOfferPauses: async () => new Map() }; deps = { './rider-fee-offer-pause': feeGuard, '@/lib/rider-fee-offer-pause': feeGuard, './rider-coverage': { bookingCoverageAreas: () => ['lingayen'] }, ...deps };  const exports = {}; vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports, Date: clock, Math, Set, Promise, process: { env: {} }, require: name => { if (!(name in deps)) throw Error(name); return deps[name]; } }); return exports; }
 const roads = load('src/lib/road-routing.ts'), policy = load('src/lib/matching-policy.ts', { './road-routing': roads }), platform = load('src/lib/platform-policy.ts', { './pricing-defaults': load('src/lib/pricing-defaults.ts') });
 function harness({ status = 'MATCHED', phase = 'OFFERED', attempts = 3, excluded = ['declined'], riders = [], expired = true, type = 'RIDE', clock = Date, feePaused = [] } = {}) {
  const booking = { id: 'booking', vehicleClass: 'SEDAN', type, status, riderId: status === 'MATCHED' ? 'missed' : null, pickupLat: 16.0206, pickupLng: 120.2321, paymentMethod: 'CASH', excludedRiderIds: [...excluded], assignmentExpiresAt: new Date(clock.now() + (expired ? -1000 : 45000)), updatedAt: new clock() };
  const dispatch = { phase, attempts, workerToken: 'worker', workerUntil: new Date(clock.now() + 60000) }, events = [], tasks = [], reservations = [], completionFilters = [];
  const tx = { $queryRaw: async () => [], platformConfig: { findUnique: async () => null }, booking: { findUnique: async () => booking, update: async ({ data }) => Object.assign(booking, data) }, autoDispatch: { findUnique: async () => dispatch, update: async ({ data }) => { for (const [key, value] of Object.entries(data)) dispatch[key] = value?.increment ? dispatch[key] + value.increment : value; return dispatch; } }, riderPresence: { findUnique: async ({ where }) => riders.find(r => r.id === where.userId)?.riderPresence, update: async () => ({}) }, customerPushSubscription: { findFirst: async () => ({ id: 'sub' }) } };
- const db = { ...tx, $transaction: fn => fn(tx), user: { findMany: async ({ where, select }) => {
+ const db = { ...tx, $transaction: fn => fn(tx), customerReview: { groupBy: async () => [] }, user: { findMany: async ({ where, select }) => {
   const filter = select._count.select.bookingsAsRider.where;
   completionFilters.push(filter);
   return riders.filter(r => !where.id.notIn.includes(r.id)).map(r => ({
@@ -39,7 +39,7 @@ test('the matching shortlist skips overdue riders even while their presence stil
  assert.equal(h.booking.riderId, 'next');
  assert.deepEqual(h.reservations, ['next']);
 });
-test('offers rank by completions of their own service since Philippine midnight', async () => {
+test('offers rank by all completions since Philippine midnight for both services', async () => {
  async function offer(type, time) {
   const timestamp = Date.parse(time);
   class Clock extends Date {
@@ -51,7 +51,7 @@ test('offers rank by completions of their own service since Philippine midnight'
   close.riderPresence.locationAt = new Clock();
   farther.riderPresence.locationAt = new Clock();
   farther.riderPresence.lng += .02;
-  close.history = [job(type, '2026-11-22T16:00:00Z')];
+  close.history = [job(type, '2026-11-22T16:00:00Z'), job(type, '2026-11-23T07:00:00Z')];
   farther.history = [
    job(type, '2026-11-22T15:59:59.999Z'),
    job(type === 'RIDE' ? 'DELIVERY' : 'RIDE', '2026-11-23T08:00:00Z'),
@@ -61,15 +61,15 @@ test('offers rank by completions of their own service since Philippine midnight'
   await h.run();
   return h;
  }
- for (const [type, reason] of [['DELIVERY', /completed deliveries today/], ['RIDE', /completed passenger rides today/]]) {
+ for (const type of ['DELIVERY', 'RIDE']) {
   const beforeMidnight = await offer(type, '2026-11-23T15:59:59.999Z');
   assert.equal(beforeMidnight.booking.riderId, 'farther');
   const [filter] = beforeMidnight.completionFilters;
   assert.equal(filter.status, 'DELIVERED');
-  assert.equal(filter.type, type);
+  assert.equal(filter.type, undefined);
   assert.equal(filter.deliveredAt.gte.toISOString(), '2026-11-22T16:00:00.000Z');
   assert.equal(filter.deliveredAt.lt.toISOString(), '2026-11-23T16:00:00.000Z');
-  assert.match(beforeMidnight.dispatch.lastReason, reason);
+  assert.match(beforeMidnight.dispatch.lastReason, /completed jobs today/);
 
   const afterMidnight = await offer(type, '2026-11-23T16:00:00Z');
   assert.equal(afterMidnight.booking.riderId, 'closer');
