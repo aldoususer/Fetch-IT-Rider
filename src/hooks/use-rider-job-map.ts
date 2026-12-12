@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { attachBaseMap } from '@/lib/map-basemap';
 import { GOOGLE_MAP_FAILURE, loadRiderGoogleMaps } from '@/lib/rider-google-maps';
 import { googleRiderMap, standardRiderMap, type RiderMap } from '@/lib/rider-map-renderer';
 import type { RoadRoute, RoutePoint } from '@/lib/road-routing';
@@ -47,7 +48,7 @@ export function useRiderJobMap(host: RefObject<HTMLDivElement | null>, pickup: R
           if (disposed || !trafficEnabled.current) return;
           setMapTraffic(false);
           setTraffic('unavailable');
-        } : undefined);
+        } : undefined, attachBaseMap);
         provider.current = tomTom ? 'tomtom' : null;
         setTrafficProvider(provider.current);
         sync(); setState('standard');

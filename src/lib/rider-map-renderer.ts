@@ -71,10 +71,11 @@ export function googleRiderMap(host: HTMLElement, sdk: GoogleSDK, pickup: Point,
     },
   };
 }
-export function standardRiderMap(host: HTMLElement, L: typeof import('leaflet'), pickup: Point, dropoff: Point, onError: () => void, onTrafficError?: () => void): RiderMap {
-  const map = L.map(host, { scrollWheelZoom: false, zoomControl: false });
+export function standardRiderMap(host: HTMLElement, L: typeof import('leaflet'), pickup: Point, dropoff: Point, onError: () => void, onTrafficError?: () => void, attachBase?: typeof import('./map-basemap').attachBaseMap): RiderMap {
+  const map = L.map(host, { scrollWheelZoom: false, zoomControl: false, maxZoom: 19 });
   const stops = [pickup, dropoff];
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).on('tileerror', onError).addTo(map);
+  if (attachBase) attachBase(L, map, onError);
+  else L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).on('tileerror', onError).addTo(map);
   stops.forEach((point, i) => {
     const icon = L.divIcon({ className: '', html: `<span style="display:block;margin:9px;width:30px;height:30px;border:3px solid white;border-radius:50%;background:${i ? '#e11d48' : '#059669'};color:white;text-align:center;line-height:24px;font-weight:bold">${i ? 'D' : 'P'}</span>`, iconSize: [48, 48], iconAnchor: [24, 24] });
     L.marker([point.lat, point.lng], { icon, title: i ? 'Drop-off' : 'Pickup' }).addTo(map);
