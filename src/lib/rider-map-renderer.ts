@@ -80,7 +80,8 @@ export function standardRiderMap(host: HTMLElement, L: typeof import('leaflet'),
     const icon = L.divIcon({ className: '', html: `<span style="display:block;margin:9px;width:30px;height:30px;border:3px solid white;border-radius:50%;background:${i ? '#e11d48' : '#059669'};color:white;text-align:center;line-height:24px;font-weight:bold">${i ? 'D' : 'P'}</span>`, iconSize: [48, 48], iconAnchor: [24, 24] });
     L.marker([point.lat, point.lng], { icon, title: i ? 'Drop-off' : 'Pickup' }).addTo(map);
   });
-  let points: [number, number][] = [[pickup.lat, pickup.lng], [dropoff.lat, dropoff.lng]];
+  const endpoints: [number, number][] = [[pickup.lat, pickup.lng], [dropoff.lat, dropoff.lng]];
+  let points: [number, number][] = [];
   const line = L.polyline([], { color: '#b94717', weight: 5, opacity: .95 }).addTo(map);
   let alternateLine: import('leaflet').Polyline | undefined, alternatePoints: [number, number][] = [];
   let compare: (() => void) | undefined;
@@ -124,11 +125,19 @@ export function standardRiderMap(host: HTMLElement, L: typeof import('leaflet'),
     trafficVisible = false;
     trafficLayer?.remove();
   }
-  const fit = () => { map.invalidateSize(); map.fitBounds(L.latLngBounds([...points, ...alternatePoints]), { padding: [38, 38], maxZoom: 16 }); };
+  const fit = () => {
+    // A route can cover just the current leg. Never lose the job markers
+    // when new geometry arrives or the job sheet changes size.
+    if (host.clientWidth === 0 || host.clientHeight === 0) return;
+    map.invalidateSize({ pan: false, animate: false });
+    map.fitBounds(L.latLngBounds([...endpoints, ...points, ...alternatePoints]), {
+      padding: [38, 38], maxZoom: 16, animate: false,
+    });
+  };
   fit();
   return {
     route(value, alternative, onCompare) {
-      points = value ? value.coordinates.map(([lng, lat]) => [lat, lng]) : [[pickup.lat, pickup.lng], [dropoff.lat, dropoff.lng]];
+      points = value ? value.coordinates.map(([lng, lat]) => [lat, lng]) : [];
       alternatePoints = alternative?.coordinates.map(([lng, lat]) => [lat, lng]) ?? [];
       compare = onCompare;
       if (alternatePoints.length && !alternateLine)
