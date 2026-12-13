@@ -352,9 +352,14 @@ export function RiderDashboard() {
     navigation.navigate("dashboard");
   }
 
-  async function openNotification(item: Pick<RiderAlert, 'bookingId'>, restoring = false, beforeOpen?: () => void) {
+  async function openNotification(item: Pick<RiderAlert, 'bookingId' | 'kind'>, restoring = false, beforeOpen?: () => void) {
     if (!restoring && !canLeaveJob()) throw new Error('Your current job is still open.');
     const request = ++navigationRequest.current;
+    if (item.kind === 'reward-payout') {
+      beforeOpen?.();
+      navigation.navigate('earnings');
+      return;
+    }
     const response = await fetch('/api/bookings/' + encodeURIComponent(item.bookingId), { cache: 'no-store' });
     let booking: Job | undefined;
     if (response.ok) booking = (await response.json()).booking;
