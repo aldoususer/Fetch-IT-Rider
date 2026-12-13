@@ -15,7 +15,7 @@ function readConfirmedCashBookings(db: Pick<Prisma.TransactionClient, "booking">
       OR: [{ customerPaidAt: { not: null }, riderReceivedAt: { not: null } }, { type: "RIDE", rewardStamps: 20 }],
       ...(period && { deliveredAt: { gte: period.start, lt: period.end } }),
     },
-    select: { id: true, type: true, totalFare: true, fareBreakdown: true, rewardDiscount: true, rewardStamps: true, customerPaidAmount: true, riderReceivedAmount: true, deliveredAt: true },
+    select: { id: true, type: true, totalFare: true, fareBreakdown: true, rewardDiscount: true, rewardStamps: true, customerPaidAmount: true, riderReceivedAmount: true, deliveredAt: true, demoPayoutAt: true, demoPayoutReference: true },
   });
 }
 
@@ -35,7 +35,16 @@ export async function readCashEarningsByDay(db: Pick<Prisma.TransactionClient, "
 export async function readRiderCashActivity(db: PrismaClient, riderId: string, page = 1, includeTest = false) {
   const pageSize = 20;
   return db.$transaction(async tx => {
-    const { collectedCents, feeCents, rewardCreditCents, faresNeedingReview, charges } = await readCashFeeTotals(tx, riderId);
+    const bookings = await readConfirmedCashBookings(tx, riderId);
+    const { collectedCents, feeCents, rewardCreditCents, faresNeedingReview, charges } = calculateCashFeeTotals(bookings);
+    let rewardTestPaidCents = 0;
+    let rewardTestPendingCents = 0;
+    for (const booking of bookings) {
+      if (!booking.demoPayoutReference?.startsWith("XENDIT-TEST-") || !booking.rewardDiscount.gt(0)) continue;
+      const { rewardCreditCents: amount } = calculateCashFeeTotals([booking]);
+      if (booking.demoPayoutAt) rewardTestPaidCents += amount;
+      else rewardTestPendingCents += amount;
+    }
     const ledger = await tx.riderFeeRemittance.aggregate({ where: { riderId }, _sum: { amount: true } });
     const remittedCents = Math.round(Number(ledger._sum.amount ?? 0) * 100);
     const outstanding = Math.max(0, feeCents - remittedCents) / 100;
@@ -62,6 +71,8 @@ export async function readRiderCashActivity(db: PrismaClient, riderId: string, p
       collected: collectedCents / 100,
       riderEarnings: (collectedCents - feeCents + rewardCreditCents) / 100,
       rewardCredits: rewardCreditCents / 100,
+      rewardTestPaid: rewardTestPaidCents / 100,
+      rewardTestPending: rewardTestPendingCents / 100,
       bookingFees: feeCents / 100,
       remitted: remittedCents / 100,
       outstanding,

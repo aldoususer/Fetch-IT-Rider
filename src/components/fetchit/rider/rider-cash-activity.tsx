@@ -50,6 +50,8 @@ export function RiderCashActivity({ riderId, onPaymentUpdate }: { riderId: strin
             <dl className="rd-fee-lines">
               <div><dt>Cash collected</dt><dd>{pesos.format(totals.collected)}</dd></div>
               {totals.rewardCredits > 0 && <div><dt>Fetch-It reward credits accrued</dt><dd>{pesos.format(totals.rewardCredits)}</dd></div>}
+              {totals.rewardTestPending > 0 && <div><dt>Reward test payout pending</dt><dd>{pesos.format(totals.rewardTestPending)}</dd></div>}
+              {totals.rewardTestPaid > 0 && <div><dt>Reward test payout confirmed</dt><dd>{pesos.format(totals.rewardTestPaid)}</dd></div>}
               <div><dt>Fees accrued</dt><dd>{pesos.format(totals.bookingFees)}</dd></div>
               <div><dt>Paid to Fetch-It</dt><dd>{pesos.format(totals.remitted)}</dd></div>
               {totals.credit > 0 && <div><dt>Credit balance</dt><dd>{pesos.format(totals.credit)}</dd></div>}
