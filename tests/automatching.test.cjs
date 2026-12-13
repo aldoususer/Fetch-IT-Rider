@@ -71,23 +71,23 @@ test('a higher-rated colocated rider can enter the shortlist before the three-ri
   assert.deepEqual(Array.from(policy.shortlistRiders(riders, fix(), 5, now), r => r.id), ['4', '3', '2']);
 });
 
-test('ride and delivery workers both count all completed jobs for the Philippine day', async () => {
+test('matching respects daily totals, vehicle search bands and the offer window', async t => {
   const { cancellationDay } = require('./helpers/cancellation-policy.cjs');
   const { start, end } = cancellationDay(new Date(now));
   const counts = (type, count) => Array.from({ length: count }, () => ({
     type, status: 'DELIVERED', deliveredAt: new Date(now),
   }));
-  const runOffer = async (type, firstHistory, secondHistory, roadRoute, scores = []) => {
+  const runOffer = async (type, firstHistory, secondHistory, roadRoute, scores = [], vehicleClass = "SEDAN", meters = [0, 0], busy = false) => {
     const booking = { id: 'job', type, status: 'PENDING', paymentMethod: 'CASH', updatedAt: new Date(now),
-      pickupLat: fix().lat, pickupLng: fix().lng, vehicleClass: 'SEDAN', excludedRiderIds: [] };
+      pickupLat: fix().lat, pickupLng: fix().lng, vehicleClass, excludedRiderIds: [] };
     const dispatch = { phase: 'SEARCHING', workerToken: 'worker', workerUntil: new Date(now + 60000), attempts: 0 };
     let offered;
-    const presence = wait => ({ ...fix(), lastOfferAt: new Date(now - wait) });
+    const presence = wait => ({ ...fix(), lat: fix().lat + meters[wait === 1000 ? 0 : 1] / 6371000 * 180 / Math.PI, lastOfferAt: new Date(now - wait) });
     const tx = {
       $queryRaw: async () => [],
-      booking: { findUnique: async () => booking, update: async ({ data }) => { offered = data.riderId; } },
-      autoDispatch: { findUnique: async () => dispatch, update: async () => {} },
-      riderPresence: { findUnique: async () => fix(), update: async () => {} },
+      booking: { findUnique: async () => booking, update: async ({ data }) => { assert.equal(data.assignmentExpiresAt - data.matchedAt, 45000); offered = data.riderId; } },
+      autoDispatch: { findUnique: async () => dispatch, update: async ({data}) => { if (data.phase === "OPEN") offered = "open"; else assert.equal(data.attempts.increment, 1); } },
+      riderPresence: { findUnique: async ({where}) => presence(where.userId === "first" ? 1000 : 60000), update: async () => {} },
       customerPushSubscription: { findFirst: async () => ({ id: 'subscription' }) },
     };
     const db = {
@@ -124,12 +124,33 @@ test('ride and delivery workers both count all completed jobs for the Philippine
         automatchingEnabled: true, matchingRadiusKm: 5, matchingMaxOffers: 3, matchingOfferSeconds: 45,
       }) },
       './job-expiry': { requestHasExpired: () => false }, './rider-cancellation-policy': { cancellationDay },
-      './road-routing-service': { routingEnabled: () => !!roadRoute, roadRoute }, './dispatch': { reserveAvailableRider: async () => {} },
+      './road-routing-service': { routingEnabled: () => !!roadRoute, roadRoute }, './dispatch': { reserveAvailableRider: async (_, id) => { if (busy && id === 'first') throw {status: 409}; } },
       './booking-events': { recordBookingEvent: async () => {} }, './rider-push-tasks': { queueRiderPushTask: async () => {} },
     });
     await worker.advanceAutomaticMatching(db, booking.id, dispatch.workerToken);
     return offered;
   };
+
+  for (const [vehicle, inner, middle, outer] of [
+    ['TRICYCLE', 500, 750, 1000], ['MOTORCYCLE', 500, 1000, 1500], ['SEDAN', 1000, 1500, 2000],
+  ]) {
+    await t.test(vehicle + ' searches nearest band first and opens beyond the maximum', async () => {
+      for (const service of ['RIDE', 'DELIVERY']) {
+        const offer = (meters, busy = false, route) =>
+          runOffer(service, counts(service, 8), [], route, [], vehicle, meters, busy);
+        assert.equal(await offer([inner - 1, inner + 1]), 'first');
+        assert.equal(await offer([middle - 1, middle + 1]), 'first');
+        assert.equal(await offer([outer - 1, outer + 1]), 'first');
+        assert.equal(await offer([outer + 1, 4900]), 'open');
+        assert.equal(await offer([100, 350]), 'second');
+        assert.equal(await offer([100, middle - 1], true), 'second');
+        assert.equal(await offer([100, outer - 1], false, async rider => {
+          if (rider.id === 'first') throw {status: 422};
+          return { coordinates: [], distanceMeters: outer, durationSeconds: 120 };
+        }), 'second');
+      }
+    });
+  }
 
   assert.equal(await runOffer('RIDE', counts('DELIVERY', 12), counts('RIDE', 2)), 'second');
   assert.equal(await runOffer('DELIVERY', counts('RIDE', 12), counts('DELIVERY', 2)), 'second');
@@ -154,7 +175,7 @@ test('ride and delivery workers both count all completed jobs for the Philippine
     const code = lookups === 1 ? 'ROUTE_SNAP' : 'ROUTE_BUSY';
     throw Object.assign(new Error(code), { code });
   };
-  assert.equal(await runOffer('RIDE', first, second, invalidRoute), undefined);
+  assert.equal(await runOffer('RIDE', first, second, invalidRoute), 'open');
   assert.equal(lookups, 1);
 });
 
