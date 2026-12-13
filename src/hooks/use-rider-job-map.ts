@@ -26,11 +26,11 @@ export function useRiderJobMap(host: RefObject<HTMLDivElement | null>, pickup: R
     latest.current.autoTraffic = autoTraffic;
     Object.assign(latest.current, { road, alternative, onCompare });
     adapter.current?.route(road, alternative, onCompare);
-    if (provider.current !== 'google') return;
+    if (!provider.current) return;
     // Keep the rider's choice through route reloads and the transition to IN_TRANSIT.
     if (autoTraffic === 'trip') {
       if (enteringTrip) setMapTraffic(true);
-    } else {
+    } else if (provider.current === 'google') {
       setMapTraffic(!!road && (trafficEnabled.current || autoTraffic && !wasLoaded));
     }
   }, [road, alternative, onCompare, autoTraffic, setMapTraffic]);
@@ -59,7 +59,9 @@ export function useRiderJobMap(host: RefObject<HTMLDivElement | null>, pickup: R
         } : undefined, attachBaseMap);
         provider.current = tomTom ? 'tomtom' : null;
         setTrafficProvider(provider.current);
-        sync(); setState('standard');
+        sync();
+        if (tomTom && latest.current.autoTraffic === 'trip') setMapTraffic(true);
+        setState('standard');
       } catch { if (!disposed) setState('error'); }
     };
     const start = async () => {
