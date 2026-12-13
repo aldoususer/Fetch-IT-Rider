@@ -61,8 +61,11 @@ test('a fully covered ride requires no cash and records one covered payment afte
 
 test('the cash summary keeps rider earnings intact and separates accrued reward credits from cash and fees', async () => {
   const fareBreakdown = { pricingVersion: '2026-11-24', baseFare: 55, distanceFare: 0, weightFare: 0, surgeFare: 0, minimumAdjustment: 0, transportFare: 55, bookingFee: 5, totalFare: 60 };
-  const ordinary = { ...discounted, rewardStamps: null, rewardDiscount: 0, customerPaidAmount: 60, riderReceivedAmount: 60, fareBreakdown };
-  const jobs = [ordinary, { ...discounted, riderReceivedAmount: 45, fareBreakdown }, { ...free, fareBreakdown }];
+  const ordinary = { ...discounted, id: 'ordinary-cash-booking', rewardStamps: null, rewardDiscount: 0, customerPaidAmount: 60, riderReceivedAmount: 60, fareBreakdown };
+  const jobs = [ordinary, { ...discounted, riderReceivedAmount: 45, fareBreakdown }, { ...free, id: 'reward-covered-booking', fareBreakdown }];
   const db = { booking: { async findMany({ where }) { assert.equal(where.status, 'DELIVERED'); assert.equal(where.paymentStatus, 'PAID'); return jobs; } } };
-  assert.deepEqual(await readCashFeeTotals(db, rider.uid), { collectedCents: 10500, feeCents: 500, rewardCreditCents: 6500, faresNeedingReview: 0 });
+  assert.deepEqual(await readCashFeeTotals(db, rider.uid), {
+    collectedCents: 10500, feeCents: 500, rewardCreditCents: 6500, faresNeedingReview: 0,
+    charges: [{ id: ordinary.id, amountCents: 500 }],
+  });
 });

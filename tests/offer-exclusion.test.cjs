@@ -39,8 +39,8 @@ test('the matching shortlist skips overdue riders even while their presence stil
  assert.equal(h.booking.riderId, 'next');
  assert.deepEqual(h.reservations, ['next']);
 });
-test('offers rank by all completions since Philippine midnight for both services', async () => {
- async function offer(type, time) {
+test('offers rank by all completions since Philippine midnight within the nearest distance band', async () => {
+ async function offer(type, time, fartherLongitudeOffset = .002) {
   const timestamp = Date.parse(time);
   class Clock extends Date {
    constructor(...args) { super(...(args.length ? args : [timestamp])); }
@@ -50,7 +50,7 @@ test('offers rank by all completions since Philippine midnight for both services
   const close = rider('closer'), farther = rider('farther');
   close.riderPresence.locationAt = new Clock();
   farther.riderPresence.locationAt = new Clock();
-  farther.riderPresence.lng += .02;
+  farther.riderPresence.lng += fartherLongitudeOffset;
   close.history = [job(type, '2026-11-22T16:00:00Z'), job(type, '2026-11-23T07:00:00Z')];
   farther.history = [
    job(type, '2026-11-22T15:59:59.999Z'),
@@ -70,6 +70,9 @@ test('offers rank by all completions since Philippine midnight for both services
   assert.equal(filter.deliveredAt.gte.toISOString(), '2026-11-22T16:00:00.000Z');
   assert.equal(filter.deliveredAt.lt.toISOString(), '2026-11-23T16:00:00.000Z');
   assert.match(beforeMidnight.dispatch.lastReason, /completed jobs today/);
+
+  const separateBands = await offer(type, '2026-11-23T15:59:59.999Z', .012);
+  assert.equal(separateBands.booking.riderId, 'closer');
 
   const afterMidnight = await offer(type, '2026-11-23T16:00:00Z');
   assert.equal(afterMidnight.booking.riderId, 'closer');
