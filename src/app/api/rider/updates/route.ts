@@ -1,3 +1,4 @@
+import { customerGroup } from '@/lib/qa-dispatch';
 import { availableRequestWhere, usableMatchingLocation } from '@/lib/matching-policy';
 import { riderInbox } from "@/lib/rider-inbox";
 import { schedulePushDelivery } from "@/lib/push-delivery";
@@ -27,12 +28,12 @@ export async function GET() {
   const [candidates, assigned] = await Promise.all([
     !feePause && rider.riderPresence?.isOnline && usableMatchingLocation(rider.riderPresence) && rider.riderProfile ? db.booking.findMany({
       where: { vehicleClass: rider.riderProfile.vehicleClass, type: { in: [...new Set(approvals.map(a => a.service))] },
-        AND: [dispatchPaymentWhere, { NOT: staleRequestWhere(now) }],
+        AND: [customerGroup(session.uid), dispatchPaymentWhere, { NOT: staleRequestWhere(now) }],
         ...availableRequestWhere(session.uid, now) },
       select: { ...select, vehicleClass: true, pickupLat: true, pickupLng: true, dropoffLat: true, dropoffLng: true },
       orderBy: { createdAt: 'desc' }, take: 200,
     }) : [],
-    db.booking.findMany({ where: { riderId: session.uid, OR: [{ status: { in: ['MATCHED', 'ACCEPTED', 'PICKED_UP', 'IN_TRANSIT'] } }, { updatedAt: { gte: new Date(now.getTime() - 7 * 86400_000) } }] },
+    db.booking.findMany({ where: { riderId: session.uid, AND: [{ OR: [{ status: { not: 'MATCHED' } }, customerGroup(session.uid)] }], OR: [{ status: { in: ['MATCHED', 'ACCEPTED', 'PICKED_UP', 'IN_TRANSIT'] } }, { updatedAt: { gte: new Date(now.getTime() - 7 * 86400_000) } }] },
       select: { ...select, pickupLat: true, pickupLng: true, dropoffLat: true, dropoffLng: true },
       orderBy: { updatedAt: 'desc' }, take: 100 }),
   ]);

@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript');
-function load(file,imports={},globals={}){ const feeGuard = { readRiderFeeOfferPause: async () => null, readRiderFeeOfferPauses: async () => new Map() }; imports = { './rider-fee-offer-pause': feeGuard, '@/lib/rider-fee-offer-pause': feeGuard, ...imports }; imports={'@/lib/rider-cancellation-policy':require('./helpers/cancellation-policy.cjs'),...imports};const exports={};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports,require:name=>{if(!(name in imports))throw Error(name);return imports[name];},Response,URL,Headers,Date,AbortSignal,...globals});return exports;}
+function load(file,imports={},globals={}){ const feeGuard = { readRiderFeeOfferPause: async () => null, readRiderFeeOfferPauses: async () => new Map() }; imports = { './rider-fee-offer-pause': feeGuard, '@/lib/rider-fee-offer-pause': feeGuard, ...imports }; imports={'@/lib/rider-cancellation-policy':require('./helpers/cancellation-policy.cjs'),...imports};const exports={};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports,require:name=>{ if (name === './qa-dispatch' || name === '@/lib/qa-dispatch') return require('./qa-dispatch.cjs'); if (name === './qa-location-picker') return { QaLocationPicker: 'QaLocationPicker' }; if(!(name in imports))throw Error(name);return imports[name];},Response,URL,Headers,Date,AbortSignal,...globals});return exports;}
 const roads=load('src/lib/road-routing.ts'),policy=load('src/lib/matching-policy.ts',{'./road-routing':roads});
 const now=Date.now(),fix=(age=0,accuracy=10)=>({lat:16.0206,lng:120.2321,locationAt:new Date(now-age),locationAccuracy:accuracy});
 test('old, imprecise, missing and future GPS cannot enter matching',()=>{for(const value of [null,fix(120001),fix(0,101),fix(0,-1),fix(-6000),{...fix(),lat:999},{...fix(),locationAt:null}])assert.equal(policy.usableMatchingLocation(value,now),false);assert.equal(policy.usableMatchingLocation(fix(119000),now),true);assert.equal(policy.usableMatchingLocation(fix(31000),now,30000),false);});
@@ -186,15 +186,31 @@ test('online requires both preparations; going offline never needs permissions o
 test('location capture failures resolve to actionable feedback, never a fabricated fix',async()=>{for(const [code,pattern]of [[1,/blocked/],[2,/location service/],[3,/timed out/]]){const client=load('src/lib/rider-location-client.ts',{}, {window:{isSecureContext:true},navigator:{geolocation:{getCurrentPosition:(_,failure)=>failure({code})}}});await assert.rejects(client.captureRiderLocation(),pattern);}});
 test('location with poor accuracy is not silently used to go online',async()=>{const client=load('src/lib/rider-location-client.ts',{}, {window:{isSecureContext:true},navigator:{geolocation:{getCurrentPosition:success=>success({coords:{latitude:16,longitude:120,accuracy:1000},timestamp:Date.now()})}}});await assert.rejects(client.captureRiderLocation(),/approximate/);});
 
-function onlineDialogHarness({enabled=false,capture=()=>Promise.resolve({lat:16,lng:120,accuracy:10,capturedAt:Date.now()}),notify=()=>Promise.resolve(),online=false,offline=()=>Promise.resolve()}={}){
+function onlineDialogHarness({qaId,initialPin,receive,enabled=false,capture=()=>Promise.resolve({lat:16,lng:120,accuracy:10,capturedAt:Date.now()}),notify=()=>Promise.resolve(),online=false,offline=()=>Promise.resolve()}={}){
  const state=[],refs=[],cleanups=[];let cursor=0,ready=0,closed=0;const jsx=(type,props)=>({type,props});
  const hooks={useState(initial){const i=cursor++;if(!(i in state))state[i]=initial;return[state[i],value=>state[i]=value];},useRef(initial){const i=cursor++;return refs[i]??={current:initial};},useEffect(fn){const i=cursor++;if(!(i in cleanups))cleanups[i]=fn();}};
  const Button='Button',api=load('src/components/fetchit/rider/go-online-dialog.tsx',{'react/jsx-runtime':{jsx,jsxs:jsx},react:hooks,'lucide-react':{Bell:'Bell',CheckCircle2:'Check',Loader2:'Loader',MapPin:'Map'},'@/components/ui/button':{Button},'@/components/ui/dialog':{Dialog:'Dialog',DialogContent:'Content',DialogDescription:'Description',DialogHeader:'Header',DialogTitle:'Title'},'@/lib/rider-location-client':{captureRiderLocation:capture}});
  const text=node=>typeof node==='string'?node:Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props?.children):'';
  const all=(node,result=[])=>{if(node&&typeof node==='object'){if(node.type===Button)result.push(node);const children=node.props?.children;for(const child of Array.isArray(children)?children:[children])all(child,result);}return result;};
- return{render(){cursor=0;const tree=api.GoOnlineDialog({open:true,isOnline:online,onGoOffline:offline,notificationsReady:enabled,enableNotifications:notify,onReady:async()=>{ready++;},onOpenChange:value=>{if(!value){closed++;cleanups.forEach(fn=>fn?.());}}});return label=>all(tree).find(button=>text(button).trim()===label);},get ready(){return ready;},get closed(){return closed;}};
+ return{render(){cursor=0;const tree=api.GoOnlineDialog({qaId,initialPin,open:true,isOnline:online,onGoOffline:offline,notificationsReady:enabled,enableNotifications:notify,onReady:async fix=>{receive?.(fix);ready++;},onOpenChange:value=>{if(!value){closed++;cleanups.forEach(fn=>fn?.());}}});return label=>all(tree).find(button=>text(button).trim()===label);},get ready(){return ready;},get closed(){return closed;}};
 }
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 test('online popup never advances after notification permission is refused',async()=>{const h=onlineDialogHarness({notify:()=>Promise.reject(Error('Permission refused'))});h.render()('Enable notifications').props.onClick();await flush();assert(h.render()('Enable notifications'));assert.equal(h.ready,0);assert.equal(h.closed,0);});
 test('cancelling GPS acquisition prevents a late fix from putting the rider online',async()=>{let complete;const h=onlineDialogHarness({enabled:true,capture:()=>new Promise(resolve=>complete=resolve)});h.render()('Enable location & go online').props.onClick();h.render()('Not now').props.onClick();complete({lat:16,lng:120,accuracy:10,capturedAt:Date.now()});await flush();assert.equal(h.ready,0);assert.equal(h.closed,1);});
 test('already-enabled notifications skip a redundant step and double taps go online once',async()=>{const h=onlineDialogHarness({enabled:true});const button=h.render()('Enable location & go online');button.props.onClick();button.props.onClick();await flush();assert.equal(h.ready,1);assert.equal(h.closed,1);});
+
+test('test pin uses the same coordinates across riders without asking for browser GPS', async () => {
+  const initialPin = { lat: 16.0206, lng: 120.2321 };
+  for (const code of ['car21', 'car22']) {
+    const qaId = 'demo_activity_rider_qa_20261213_v1_' + code;
+    let fix;
+    const dialog = onlineDialogHarness({ enabled: true, qaId, initialPin,
+      capture: () => { throw Error('Unexpected GPS request'); }, receive: value => { fix = value; } });
+    dialog.render()('Go online with pin').props.onClick();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(fix.simulatedFor, qaId);
+    assert.equal(fix.lat, initialPin.lat);
+    assert.equal(fix.lng, initialPin.lng);
+    assert.equal(dialog.ready, 1);
+  }
+});

@@ -1,5 +1,5 @@
 const { test } = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript');
-function load(file, deps = {}, clock = Date) { const feeGuard = { readRiderFeeOfferPause: async () => null, readRiderFeeOfferPauses: async () => new Map() }; deps = { './rider-fee-offer-pause': feeGuard, '@/lib/rider-fee-offer-pause': feeGuard, './rider-coverage': { bookingCoverageAreas: () => ['lingayen'] }, ...deps };  const exports = {}; vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports, Date: clock, Math, Set, Promise, process: { env: {} }, require: name => { if (!(name in deps)) throw Error(name); return deps[name]; } }); return exports; }
+function load(file, deps = {}, clock = Date) { const feeGuard = { readRiderFeeOfferPause: async () => null, readRiderFeeOfferPauses: async () => new Map() }; deps = { './rider-fee-offer-pause': feeGuard, '@/lib/rider-fee-offer-pause': feeGuard, './rider-coverage': { bookingCoverageAreas: () => ['lingayen'] }, ...deps };  const exports = {}; vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports, Date: clock, Math, Set, Promise, process: { env: {} }, require: name => { if (name === './qa-dispatch' || name === '@/lib/qa-dispatch') return require('./qa-dispatch.cjs');  if (!(name in deps)) throw Error(name); return deps[name]; } }); return exports; }
 const roads = load('src/lib/road-routing.ts'), policy = load('src/lib/matching-policy.ts', { './road-routing': roads }), platform = load('src/lib/platform-policy.ts', { './pricing-defaults': load('src/lib/pricing-defaults.ts') });
 function harness({ status = 'MATCHED', phase = 'OFFERED', attempts = 3, excluded = ['declined'], riders = [], expired = true, type = 'RIDE', clock = Date, feePaused = [] } = {}) {
  const booking = { id: 'booking', vehicleClass: 'SEDAN', type, status, riderId: status === 'MATCHED' ? 'missed' : null, pickupLat: 16.0206, pickupLng: 120.2321, paymentMethod: 'CASH', excludedRiderIds: [...excluded], assignmentExpiresAt: new Date(clock.now() + (expired ? -1000 : 45000)), updatedAt: new clock() };
@@ -8,7 +8,9 @@ function harness({ status = 'MATCHED', phase = 'OFFERED', attempts = 3, excluded
  const db = { ...tx, $transaction: fn => fn(tx), customerReview: { groupBy: async () => [] }, user: { findMany: async ({ where, select }) => {
   const filter = select._count.select.bookingsAsRider.where;
   completionFilters.push(filter);
-  return riders.filter(r => !where.id.notIn.includes(r.id)).map(r => ({
+  const group = where.AND[0].id;
+  return riders.filter(r => !where.id.notIn.includes(r.id) &&
+    (group.in ? group.in.includes(r.id) : !group.notIn.includes(r.id))).map(r => ({
    ...r, _count: { bookingsAsRider: (r.history ?? []).filter(job => job.status === filter.status
     && (!filter.type || job.type === filter.type)
     && (!filter.deliveredAt || job.deliveredAt >= filter.deliveredAt.gte && job.deliveredAt < filter.deliveredAt.lt)).length },
@@ -99,4 +101,22 @@ test('an overdue balance blocks a queued offer push but an active cancellation s
  assert.equal(await api.riderPushStillRelevant(db, { ...notification, sourceId: 'rider:new:open' }), false);
  booking = { ...booking, status: 'CANCELLED', riderId: 'overdue' };
  assert.equal(await api.riderPushStillRelevant(db, { ...notification, sourceId: 'rider:cancelled:active' }), true);
+});
+
+test('the live matching worker isolates both directions before ranking, including open fallback', async () => {
+  const qa = 'demo_activity_rider_qa_20261213_v1_';
+  for (const type of ['RIDE', 'DELIVERY']) {
+    for (const testCustomer of [true, false]) {
+      const expected = testCustomer ? qa + 'car21' : 'regular';
+      const wrong = testCustomer ? 'regular' : qa + 'car21';
+      for (const both of [true, false]) {
+        const h = harness({ status: 'PENDING', phase: 'SEARCHING', attempts: 0, type,
+          riders: both ? [rider(wrong), rider(expected)] : [rider(wrong)] });
+        h.booking.customerId = testCustomer ? qa + 'reward2' : 'customer';
+        await h.run();
+        assert.deepEqual(h.reservations, both ? [expected] : []);
+        assert.equal(h.dispatch.phase, both ? 'OFFERED' : 'OPEN');
+      }
+    }
+  }
 });

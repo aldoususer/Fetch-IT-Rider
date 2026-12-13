@@ -1,3 +1,4 @@
+import { customerGroup } from '@/lib/qa-dispatch';
 import { availableRequestWhere, dispatchSelect, openDispatchWhere, usableMatchingLocation } from '@/lib/matching-policy';
 import { staleRequestWhere } from "@/lib/job-expiry";
 import { riderCoverageMatches } from "@/lib/rider-coverage";
@@ -54,7 +55,7 @@ export async function GET(req: NextRequest) {
   const due = { OR: [{ scheduledAt: null }, { scheduledAt: { lte: now } }] };
   const where: Prisma.BookingWhereInput = {
     vehicleClass: rider.riderProfile.vehicleClass,
-    AND: [due, dispatchPaymentWhere, { NOT: staleRequestWhere(now) }, includeMatched ? availableRequestWhere(session.uid, now) : { status: 'PENDING', riderId: null, NOT: { excludedRiderIds: { has: session.uid } }, AND: [openDispatchWhere] }],
+    AND: [customerGroup(session.uid), due, dispatchPaymentWhere, { NOT: staleRequestWhere(now) }, includeMatched ? availableRequestWhere(session.uid, now) : { status: 'PENDING', riderId: null, NOT: { excludedRiderIds: { has: session.uid } }, AND: [openDispatchWhere] }],
   };
 
   const include = { dispatch: { select: dispatchSelect },

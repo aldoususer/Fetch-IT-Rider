@@ -1,3 +1,4 @@
+import { sameDispatchGroup } from '@/lib/qa-dispatch';
 import { withBookingTelemetry, timeBooking, bookingFailure, recordBookingTiming } from "@/lib/booking-telemetry";
 import { bookingTransaction, timedDatabase } from "@/lib/booking-transaction";
 import { NextRequest, NextResponse } from 'next/server';
@@ -26,6 +27,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
     const booking = await db.booking.findUnique({ where: { id } });
     if (!booking) throw new RiderError('Booking unavailable.', 404);
     const preview = booking.status === 'PENDING' || booking.status === 'MATCHED';
+    if (preview && !sameDispatchGroup(booking.customerId, session.uid)) throw new RiderError("Booking unavailable.", 404);
     if (preview && requestHasExpired(booking, new Date())) throw new RiderError('This request has expired. Refresh available jobs.', 409);
     if (booking.status === 'MATCHED' && booking.assignmentExpiresAt && booking.assignmentExpiresAt <= new Date()) throw new RiderError('This offer expired. Refresh available jobs.', 409);
     if (booking.status === 'PENDING') {

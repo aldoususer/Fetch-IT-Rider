@@ -1,3 +1,4 @@
+import { allowsLocation, sameDispatchGroup } from '@/lib/qa-dispatch';
 import { withBookingTelemetry, timeBooking, bookingFailure, recordBookingTiming } from "@/lib/booking-telemetry";
 import { bookingTransaction, timedDatabase } from "@/lib/booking-transaction";
 import { ACCEPT_LOCATION_MAX_MS, onlineLocationInput, dispatchSelect, usableMatchingLocation } from '@/lib/matching-policy';
@@ -52,7 +53,7 @@ async function handleGET(_req: NextRequest, { params }: Params) {
     },
   });
 
-  if (!booking) {
+  if (!booking || (session.role === 'RIDER' && booking.status === 'MATCHED' && !sameDispatchGroup(booking.customerId, session.uid))) {
     return NextResponse.json({ error: "Booking not found." }, { status: 404 });
   }
   if (
@@ -98,6 +99,7 @@ async function handlePATCH(req: NextRequest, { params }: Params) {
         if (!deviceId) throw new DispatchError('Enable notifications on this device before accepting jobs.');
         let location;
         if (body.location !== undefined) {
+          if (!allowsLocation(session.uid, body.location)) throw new DispatchError('Test location unavailable.', 403);
           try { location = onlineLocationInput(body.location, Date.now()); } catch (failure) { throw new DispatchError((failure as Error).message, 400); }
         }
         const useSharedLocation = body.useSharedLocation === true && !location;

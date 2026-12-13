@@ -1,5 +1,5 @@
 'use client';
-export type RiderFix = { lat: number; lng: number; accuracy: number; capturedAt: number };
+export type RiderFix = { simulatedFor?: string; lat: number; lng: number; accuracy: number; capturedAt: number };
 const ACCEPT_FIX_MAX_AGE_MS = 25_000; // Leave time for the server's 30-second limit.
 const ACCEPT_GPS_WAIT_MS = 3_000;
 const PERMISSION_WAIT_MS = 350;
@@ -36,6 +36,7 @@ export function captureRiderLocation(maximumAge = 0, timeout = 15_000): Promise<
   });
 }
 export async function acceptanceLocation(userId: string, canUseSharedLocation = false): Promise<RiderFix | undefined> {
+  if (recent?.userId === userId && recent.fix.simulatedFor === userId && usable(recent.fix)) return { ...recent.fix };
   // Permission can be revoked after the last watch callback. Respect that change.
   let permission: PermissionStatus | undefined;
   try {

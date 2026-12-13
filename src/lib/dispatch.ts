@@ -1,3 +1,4 @@
+import { sameDispatchGroup } from './qa-dispatch';
 import { onlineLocationInput, usableMatchingLocation, ACCEPT_LOCATION_MAX_MS, MATCH_LOCATION_MAX_MS } from "./matching-policy";
 import { requestHasExpired, staleRequestWhere, REQUEST_EXPIRED_REASON } from "./job-expiry";
 import { cancelDemoPayment } from "./demo-payments";
@@ -44,6 +45,7 @@ export async function reserveAvailableRider(tx: Prisma.TransactionClient, riderI
   const dispatch = await tx.autoDispatch.findUnique({ where: { bookingId: booking.id } });
   if (booking.status === 'PENDING' && dispatch && dispatch.phase !== 'OPEN' && (acceptance || dispatch.phase !== 'SEARCHING')) throw new DispatchError('This request is being offered to another rider. Refresh jobs.');
   if (isDemoPayment(booking.paymentMethod) && booking.paymentStatus !== "PAID") throw new DispatchError("Complete online payment before assigning or accepting this booking.");
+  if (!sameDispatchGroup(booking.customerId, riderId)) throw new DispatchError("Test and regular accounts cannot be paired.", 403);
   if (!await eligible(tx, riderId, booking, now, automatic, acceptance)) throw new DispatchError("Choose an online rider with a matching vehicle, recent GPS, enabled notifications and no active booking.");
 }
 

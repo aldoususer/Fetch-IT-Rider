@@ -1,3 +1,4 @@
+import { allowsLocation, sameDispatchGroup } from '@/lib/qa-dispatch';
 import { approvedServices } from "@/lib/rider-eligibility";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
@@ -18,12 +19,17 @@ export async function POST(req: NextRequest) {
     if (typeof body?.online !== "boolean") throw new RiderError("Choose online or offline.", 400);
     let location;
     if (body.online) {
+      if (!allowsLocation(session.uid, body.location)) throw new RiderError('Test location unavailable.', 403);
       try { location = onlineLocationInput(body.location); } catch (error) { throw new RiderError((error as Error).message, 400); }
     }
     const deviceId = (await cookies()).get('fetchit_rider_push_device')?.value;
     const updated = await db.$transaction(async tx => {
       await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id"=${session.uid} FOR UPDATE`;
       if (body.online) {
+        if (body.location.simulatedFor) {
+          const jobs = await tx.booking.findMany({ where: { riderId: session.uid, status: { in: ['MATCHED', 'ACCEPTED', 'PICKED_UP', 'IN_TRANSIT'] } }, select: { customerId: true } });
+          if (jobs.some(job => !sameDispatchGroup(job.customerId, session.uid))) throw new RiderError('Finish your existing job before simulating location.', 409);
+        }
         if (await readRiderFeeOfferPause(tx, session.uid)) throw new RiderError(feeOfferPauseMessage, 409);
         const presence = await tx.riderPresence.findUnique({ where: { userId: session.uid }, select: { offerPausedUntil: true } });
         if (offersPaused(presence)) throw new RiderError(pauseMessage(presence!.offerPausedUntil!), 409);
