@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Wallet } from "lucide-react";
+import { Wallet, CircleCheck, ChevronDown, ReceiptText } from "lucide-react";
 import { useVisiblePoll } from "@/hooks/use-visible-poll";
 import { Button } from "@/components/ui/button";
 import type { RiderCashActivityData } from "@/lib/rider-cash-fees";
@@ -35,44 +35,48 @@ export function RiderCashActivity({ riderId, onPaymentUpdate }: { riderId: strin
   return <section aria-label="Cash earnings">
     {totals ? <>
       <div className="rd-drive-card rd-earn-hero">
-        <div><h2>You earned</h2><strong className="rd-earn-total">{pesos.format(totals.riderEarnings)}</strong><p>After Fetch-It booking fees</p></div>
+        <div><h2>Net earnings</h2><strong className="rd-earn-total">{pesos.format(totals.riderEarnings)}</strong>{totals.rewardCredits > 0 && <p>Includes {pesos.format(totals.rewardCredits)} in reward credits</p>}</div>
         <Wallet className="rd-drive-icon" size={28} aria-hidden="true"/>
       </div>
       <div className="rd-panel-columns rd-earn-columns">
-        <section aria-labelledby="rider-booking-fees">
-          <div className="rd-section-title"><h2 id="rider-booking-fees">Fetch-It booking fees</h2></div>
-          <div className="rd-fee-panel">
-            <dl className="rd-fee-lead"><dt>Amount due to Fetch-It</dt><dd>{pesos.format(totals.outstanding)}</dd></dl>
+        <section className="rd-fee-panel" aria-labelledby="rider-booking-fees">
+          <div className="rd-balance">
+            <h2 id="rider-booking-fees">Due to Fetch-It</h2>
+            {totals.outstanding === 0 && <CircleCheck size={22} aria-label="No fees due" className="text-emerald-700" />}
+          </div>
+          <strong className="rd-balance-total">{pesos.format(totals.outstanding)}</strong>
             {totals.deadline && <p className="mb-3 text-sm">
               {totals.deadline.status === "overdue" ? "Overdue · " : ""}Due <time dateTime={totals.deadline.dueAt}>{formatFeeDeadline(totals.deadline.dueAt)}</time>
               {totals.deadline.status === "grace" && <span className="block">Grace until <time dateTime={totals.deadline.graceEndsAt}>{formatFeeDeadline(totals.deadline.graceEndsAt)}</time></span>}
             </p>}
-            <dl className="rd-fee-lines">
-              <div><dt>Cash collected</dt><dd>{pesos.format(totals.collected)}</dd></div>
-              {totals.rewardCredits > 0 && <div><dt>Fetch-It reward credits accrued</dt><dd>{pesos.format(totals.rewardCredits)}</dd></div>}
-              {totals.rewardTestPending > 0 && <div><dt>Reward test payout pending</dt><dd>{pesos.format(totals.rewardTestPending)}</dd></div>}
-              {totals.rewardTestPaid > 0 && <div><dt>Reward test payout confirmed</dt><dd>{pesos.format(totals.rewardTestPaid)}</dd></div>}
-              <div><dt>Fees accrued</dt><dd>{pesos.format(totals.bookingFees)}</dd></div>
-              <div><dt>Paid to Fetch-It</dt><dd>{pesos.format(totals.remitted)}</dd></div>
-              {totals.credit > 0 && <div><dt>Credit balance</dt><dd>{pesos.format(totals.credit)}</dd></div>}
-            </dl>
-            {totals.bookingFees > 0 && <progress className="rd-fee-progress" aria-label="Booking fees paid" max={totals.bookingFees} value={Math.min(totals.bookingFees, Math.max(0, totals.remitted))}/>}
             {totals.live && (totals.outstanding > 0 || totals.live.pendingCents !== null) &&
               <RiderFeePayment key="live" live={{ ...totals.live, outstanding: totals.outstanding }} onUpdate={refreshPayment} />}
             {totals.test && <RiderFeePayment key="test" test={totals.test} onUpdate={refreshPayment} />}
             {totals.outstanding > 0 && <details className="rd-pay-help">
               <summary>Other ways to pay</summary>
-              <p>Contact Fetch-It for payment instructions. Keep your receipt or transfer reference so your payment can be recorded.</p>
+              <p>Ask support how to pay. Keep your receipt.</p>
               <a href="mailto:fetchitsupport@gmail.com?subject=Rider%20booking%20fee%20payment">Email Fetch-It support</a>
             </details>}
-            {totals.faresNeedingReview > 0 && <p className="mt-2 text-sm text-muted-foreground">Some cash bookings need payment or fare details verified before they can be included.</p>}
-            {totals.rewardCredits > 0 && <p className="mt-2 text-sm text-muted-foreground">Fetch-It covers the reward-funded portion of your earnings. Contact support for payout details.</p>}
-          </div>
+            {totals.faresNeedingReview > 0 && <p className="mt-2 text-sm text-muted-foreground">Cash jobs under review are excluded.</p>}
+          <details className="rd-money-details">
+            <summary>Balance breakdown<ChevronDown size={18} aria-hidden="true" /></summary>
+            <dl className="rd-fee-lines">
+              <div><dt>Cash collected</dt><dd>{pesos.format(totals.collected)}</dd></div>
+              {totals.rewardCredits > 0 && <div><dt>Reward credits</dt><dd>{pesos.format(totals.rewardCredits)}</dd></div>}
+              {totals.rewardTestPending > 0 && <div><dt>Test payout pending</dt><dd>{pesos.format(totals.rewardTestPending)}</dd></div>}
+              {totals.rewardTestPaid > 0 && <div><dt>Test payout confirmed</dt><dd>{pesos.format(totals.rewardTestPaid)}</dd></div>}
+              <div><dt>Booking fees</dt><dd>{pesos.format(totals.bookingFees)}</dd></div>
+              <div><dt>Paid to Fetch-It</dt><dd>{pesos.format(totals.remitted)}</dd></div>
+              {totals.credit > 0 && <div><dt>Credit balance</dt><dd>{pesos.format(totals.credit)}</dd></div>}
+            </dl>
+            {totals.bookingFees > 0 && <progress className="rd-fee-progress" aria-label="Booking fees paid" max={totals.bookingFees} value={Math.min(totals.bookingFees, Math.max(0, totals.remitted))}/>}
+            {totals.rewardCredits > 0 && <p className="mt-3 text-muted-foreground">Fetch-It covers reward credits. <a className="underline" href="mailto:fetchitsupport@gmail.com?subject=Reward%20payout">Ask about payouts</a></p>}
+          </details>
         </section>
-        <section aria-labelledby="rider-payments-heading">
-          <div className="rd-section-title"><h2 id="rider-payments-heading">Payments to Fetch-It</h2></div>
-          <div className="rd-fee-panel">
-        {switchingPage ? <p role="status">{offline || unavailable ? "This page couldn’t load." : "Loading payments…"}</p> : totals.history.length === 0 ? <p className="text-muted-foreground">No payments recorded yet.</p> : <>
+        <section className="rd-fee-panel" aria-labelledby="rider-payments-heading">
+          <div className="rd-balance"><h2 id="rider-payments-heading">Payments to Fetch-It</h2><ReceiptText size={20} aria-hidden="true" /></div>
+          <div className="mt-2">
+        {switchingPage ? <p role="status">{offline || unavailable ? "This page couldn’t load." : "Loading payments…"}</p> : totals.history.length === 0 ? <p className="text-muted-foreground">No payments yet.</p> : <>
           <p className="mb-2 text-xs text-muted-foreground">Philippine time</p>
           <ul className="divide-y">
             {totals.history.map(entry => <li key={entry.id} className="py-2">

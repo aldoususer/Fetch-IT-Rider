@@ -463,7 +463,7 @@ export function RiderDashboard() {
           <h1 ref={workspaceHeading} tabIndex={-1}>{tab === 'active' ? 'Active jobs' : dock.find(item => item.tab === tab)?.label}</h1>
           <p>{tab === 'dashboard' ? [user?.name, stats?.vehicleClass && vehicleText].filter(Boolean).join(' · ')
             : tab === 'history' ? 'Completed and cancelled jobs'
-            : tab === 'earnings' ? 'Confirmed cash jobs · All time'
+            : tab === 'earnings' ? 'All-time cash earnings'
             : tab === 'available' ? 'Eligible rides and deliveries' : vehicleText}</p>
         </div>
         {tab === 'dashboard' ? <time className="rd-dashboard-date">{dayLabel.format(new Date())}</time>

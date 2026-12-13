@@ -131,7 +131,7 @@ test('cash activity splits confirmed cash into rider earnings and saved fees wit
  const response = await api.GET(request);
  assert.equal(response.headers.get('cache-control'), 'private, no-store');
  assert.deepEqual(await response.json(), {
-   collected: 154.36, riderEarnings: 144.36, rewardCredits: 0, bookingFees: 10, remitted: 4.33, outstanding: 5.67, deadline: null, credit: 0, faresNeedingReview: 2, hasMoreHistory: false,
+   collected: 154.36, riderEarnings: 144.36, rewardCredits: 0, rewardTestPaid: 0, rewardTestPending: 0, bookingFees: 10, remitted: 4.33, outstanding: 5.67, deadline: null, credit: 0, faresNeedingReview: 2, hasMoreHistory: false,
    history: [{ id: 'entry-1', amount: 4.33, reference: 'RECEIPT-1', reason: null, createdAt: '2026-11-30T01:00:00.000Z', reversalOf: null, reversed: false }],
  });
 });
@@ -155,4 +155,20 @@ test('signature capture keeps rapid pointer points and notifies outside state up
  const {svg}=render();svg.props.onPointerDown(event(10,10));svg.props.onPointerMove(event(30,20));svg.props.onPointerMove(event(40,25));svg.props.onPointerUp(event(40,25));
  assert.equal(changes.length,1);assert.match(changes[0],/M 10 10.*L 30 20.*L 40 25/);svg.props.onPointerUp(event(40,25));assert.equal(changes.length,1);
  const clear=nodes(render().tree).find(node=>node.type==='button'&&node.props.title==='Clear');clear.props.onClick();assert.equal(changes.at(-1),null);
+});
+
+test('Earnings hides empty test checkout but retains payment actions and references', () => {
+  const jsx = (type, props) => ({type, props});
+  const { RiderFeePayment } = load('src/components/fetchit/rider/rider-fee-test-payment.tsx', {
+    react: {useState: value => [value, () => {}], useEffect() {}, useEffectEvent: fn => fn, useRef: current => ({current})},
+    'react/jsx-runtime': {jsx, jsxs: jsx, Fragment: 'fragment'},
+    '@/components/ui/button': {Button: 'button'},
+    '@/lib/rider-fee-deadline': {formatFeeDeadline: value => value},
+  });
+  const render = values => text(RiderFeePayment({test: {paidCents: 0, outstandingCents: 0, pendingCents: null, ...values}}));
+  assert.equal(render({}), '');
+  assert.match(render({paidCents: 500, latestPayment: {reference: 'QA-123'}}), /QA-123/);
+  assert.match(render({outstandingCents: 500}), /Pay with Xendit \(test\)/);
+  assert.match(render({pendingCents: 500}), /Check test payment/);
+  assert.match(text(RiderFeePayment({live: {enabled: true, outstanding: 5, pendingCents: null}})), /Pay with Xendit/);
 });

@@ -220,3 +220,21 @@
 .rd-fee-pause-notice button {
   min-height: 48px;
 }
+
+.rd-earn-columns { align-items: start; }
+.rd-balance, .rd-money-details summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.rd-balance h2 { font-size: 16px; font-weight: 700; letter-spacing: -.015em; }
+.rd-balance-total { display: block; font-size: 30px; letter-spacing: -.035em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.rd-money-details, .rd-checkout { margin-top: 12px; border-top: 1px solid var(--rd-border); }
+.rd-checkout { padding-top: 14px; }
+.rd-money-details summary { list-style: none; cursor: pointer; min-height: 48px; font-weight: 650; }
+.rd-money-details summary::-webkit-details-marker { display: none; }
+.rd-money-details summary:hover { color: var(--primary); }
+.rd-money-details[open] > summary svg { transform: rotate(180deg); }
+.rd-money-details:last-child:not([open]) { margin-bottom: -10px; }
+.rd-money-details dd { text-align: right; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: no-preference) {
+  .rd-money-details summary svg { transition: transform .18s ease; }
+}
