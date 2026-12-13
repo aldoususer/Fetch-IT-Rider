@@ -7,8 +7,8 @@ import type { RoadRoute, RoutePoint } from '@/lib/road-routing';
 
 type TrafficProvider = 'google' | 'tomtom' | null;
 
-export function useRiderJobMap(host: RefObject<HTMLDivElement | null>, pickup: RoutePoint, dropoff: RoutePoint, road: RoadRoute | null, rider: RoutePoint | null, valid: boolean, alternative?: RoadRoute | null, onCompare?: () => void, autoTraffic = true, activeJob = false) {
-  const adapter = useRef<RiderMap | null>(null), latest = useRef({ road, rider, alternative, onCompare });
+export function useRiderJobMap(host: RefObject<HTMLDivElement | null>, pickup: RoutePoint, dropoff: RoutePoint, road: RoadRoute | null, rider: RoutePoint | null, valid: boolean, alternative?: RoadRoute | null, onCompare?: () => void, autoTraffic: boolean | 'trip' = true, activeJob = false) {
+  const adapter = useRef<RiderMap | null>(null), latest = useRef({ road, rider, alternative, onCompare, autoTraffic });
   const [state, setState] = useState<'loading' | 'google' | 'standard' | 'error'>('loading');
   const [traffic, setTraffic] = useState<'off' | 'on' | 'unavailable'>('off');
   const [trafficProvider, setTrafficProvider] = useState<TrafficProvider>(null);
@@ -22,9 +22,17 @@ export function useRiderJobMap(host: RefObject<HTMLDivElement | null>, pickup: R
   }, []);
   useEffect(() => {
     const wasLoaded = !!latest.current.road;
+    const enteringTrip = autoTraffic === 'trip' && latest.current.autoTraffic !== 'trip';
+    latest.current.autoTraffic = autoTraffic;
     Object.assign(latest.current, { road, alternative, onCompare });
     adapter.current?.route(road, alternative, onCompare);
-    if (provider.current !== 'tomtom') setMapTraffic(!!road && (trafficEnabled.current || autoTraffic && !wasLoaded));
+    if (provider.current !== 'google') return;
+    // Keep the rider's choice through route reloads and the transition to IN_TRANSIT.
+    if (autoTraffic === 'trip') {
+      if (enteringTrip) setMapTraffic(true);
+    } else {
+      setMapTraffic(!!road && (trafficEnabled.current || autoTraffic && !wasLoaded));
+    }
   }, [road, alternative, onCompare, autoTraffic, setMapTraffic]);
   useEffect(() => {
     if (!activeJob && provider.current === 'tomtom') setMapTraffic(false);
@@ -70,7 +78,10 @@ export function useRiderJobMap(host: RefObject<HTMLDivElement | null>, pickup: R
         provider.current = 'google';
         setTrafficProvider('google');
         trafficEnabled.current = false; setTraffic('off');
-        sync(); setMapTraffic(autoTraffic && !!latest.current.road); setState('google');
+        sync();
+        const mode = latest.current.autoTraffic;
+        setMapTraffic(mode === 'trip' || (mode && !!latest.current.road));
+        setState('google');
       } catch { if (!disposed) await fallback(); }
       finally { clearTimeout(timer); }
     };
@@ -81,9 +92,9 @@ export function useRiderJobMap(host: RefObject<HTMLDivElement | null>, pickup: R
     if (observer) observer.observe(element); else void start();
     return () => { disposed = true; controller.abort(); observer?.disconnect(); resize.disconnect(); window.removeEventListener(GOOGLE_MAP_FAILURE, failed); adapter.current?.destroy(); adapter.current = null; };
     // Route, GPS, stage and resize updates must not create billable maps.
-  }, [host, pickup.lat, pickup.lng, dropoff.lat, dropoff.lng, valid, autoTraffic, setMapTraffic]);
+  }, [host, pickup.lat, pickup.lng, dropoff.lat, dropoff.lng, valid, setMapTraffic]);
   return { state, traffic, trafficProvider, toggleTraffic: () => {
     const enabled = !trafficEnabled.current;
-    if (provider.current === 'tomtom' ? activeJob : !!latest.current.road) setMapTraffic(enabled);
+    if (provider.current === 'tomtom' ? activeJob : latest.current.autoTraffic === 'trip' || !!latest.current.road) setMapTraffic(enabled);
   }, zoom: (change: number) => adapter.current?.zoom(change), center: () => { if (latest.current.rider) adapter.current?.center(latest.current.rider); } };
 }

@@ -1001,7 +1001,7 @@ function ActiveJobFlow({
 
   return (
     <div className="rd-flow rd-active-flow" data-details-open={detailsOpen ? '' : undefined} data-proof-open={showProof ? '' : undefined} ref={flow}>
-      <JobRouteMap key={`map:${job.id}`} bookingId={job.id} stage={job.status} vehicleClass={job.vehicleClass} pickup={pickup} dropoff={dropoff} navigation={stop.navigation} layout="current" hideRouteTools={(ridePickup && pickupArrived || arrivedAtDropoff || paymentDue && (paymentAction?.kind === 'cash_payment' || waitingForCash) || showProof) && !detailsOpen}/>
+      <JobRouteMap key={`map:${job.id}`} bookingId={job.id} stage={job.status} vehicleClass={job.vehicleClass} pickup={pickup} dropoff={dropoff} navigation={stop.navigation} layout="current" passengerRide={isRide} hideRouteTools={(ridePickup && pickupArrived || arrivedAtDropoff || paymentDue && (paymentAction?.kind === 'cash_payment' || waitingForCash) || showProof) && !detailsOpen}/>
       <div className="rd-job-sheet">
       <section className="rd-job-stop" aria-label="Next stop">
         <div className="rd-job-stop-copy">

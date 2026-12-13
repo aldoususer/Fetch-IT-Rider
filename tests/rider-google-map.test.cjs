@@ -16,7 +16,7 @@ function hookFixture({provider='google',loading}={}){let cursor=0,google=0,stand
  const adapter=()=>{const item={roads:[],positions:[],trafficCalls:[],traffic(value){this.trafficCalls.push(value);return true;},route(p){this.roads.push(p);},rider(p){this.positions.push(p);},resize(){},zoom(){},center(){},destroy(){this.destroyed=true;}};adapters.push(item);return item;};
  const react={useCallback(fn,deps){const i=cursor++,old=slots[i];if(!old||deps.some((d,j)=>!Object.is(d,old.deps[j])))slots[i]={deps,fn};return slots[i].fn;},useRef(value){const i=cursor++;return slots[i]??(slots[i]={current:value});},useState(value){const i=cursor++;if(!slots[i])slots[i]={value};return[slots[i].value,v=>slots[i].value=v];},useEffect(fn,deps){const i=cursor++,old=slots[i];if(!old||deps.some((d,j)=>!Object.is(d,old.deps[j]))){slots[i]={deps,cleanup:old?.cleanup};effects.push(()=>{slots[i].cleanup?.();slots[i].cleanup=fn();});}}};
  const api=load('src/hooks/use-rider-job-map.ts',{react,'@/lib/map-basemap':{attachBaseMap(){}},'@/lib/rider-google-maps':{GOOGLE_MAP_FAILURE:'auth-failure',loadRiderGoogleMaps:async()=>{loads++;if(loading)await loading;return{};}},'@/lib/rider-map-renderer':{googleRiderMap:()=>{google++;return adapter();},standardRiderMap:()=>{standard++;return adapter();}},leaflet:{}},{fetch:async()=>{requests++;return Response.json({provider,key:'fixture'});},window:{addEventListener:(n,f)=>listeners[n]=f,removeEventListener:n=>delete listeners[n]},IntersectionObserver:class{constructor(fn){intersection=fn;}observe(){}disconnect(){}},ResizeObserver:class{constructor(fn){resize=fn;}observe(){}disconnect(){}}});
- const host={current:{}};return{render(road=null,rider=null){cursor=0;const result=api.useRiderJobMap(host,{lat:16,lng:120},{lat:16.1,lng:120.1},road,rider,true);effects.splice(0).forEach(fn=>fn());return result;},visible:()=>intersection([{isIntersecting:true}]),resize:()=>resize(),authFailure:()=>listeners['auth-failure'](),unmount(){slots.forEach(s=>s?.cleanup?.());},adapters,get requests(){return requests;},get loads(){return loads;},get google(){return google;},get standard(){return standard;}};
+ const host={current:{}};return{render(road=null,rider=null,mode=true){cursor=0;const result=api.useRiderJobMap(host,{lat:16,lng:120},{lat:16.1,lng:120.1},road,rider,true,undefined,undefined,mode);effects.splice(0).forEach(fn=>fn());return result;},visible:()=>intersection([{isIntersecting:true}]),resize:()=>resize(),authFailure:()=>listeners['auth-failure'](),unmount(){slots.forEach(s=>s?.cleanup?.());},adapters,get requests(){return requests;},get loads(){return loads;},get google(){return google;},get standard(){return standard;}};
 }
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 
@@ -60,3 +60,32 @@ test('Google authentication failure switches to standard map once and keeps ORS 
 function loaderFixture(){const window=new EventTarget(),scripts=[],timers=new Map();let serial=0;const document={createElement:()=>({remove(){this.removed=true;}}),head:{appendChild:s=>scripts.push(s)}};const api=load('src/lib/rider-google-maps.ts',{}, {window,document,Event,setTimeout:fn=>{timers.set(++serial,fn);return serial;},clearTimeout:id=>timers.delete(id)});return{window,scripts,timers,load:api.loadRiderGoogleMaps};}
 test('concurrent SDK consumers share one script and network failures can retry',async()=>{const h=loaderFixture(),first=h.load('fixture'),second=h.load('fixture');assert.equal(first,second);assert.equal(h.scripts.length,1);const failed=assert.rejects(first,/unavailable/);h.scripts[0].onerror();await failed;assert.equal(h.scripts[0].removed,true);const next=h.load('fixture');assert.equal(h.scripts.length,2);h.window.google={maps:sdkFixture().sdk};h.window.__fetchitRiderGoogleReady();await next;await h.load('fixture');assert.equal(h.scripts.length,2);assert.equal(h.timers.size,0);assert(!h.scripts[1].src.includes('libraries=places'));});
 test('SDK timeout releases waiters and auth failure prevents repeated billed attempts',async()=>{const h=loaderFixture(),first=h.load('fixture');const failed=assert.rejects(first,/unavailable/);[...h.timers.values()][0]();await failed;const second=h.load('fixture'),denied=assert.rejects(second,/unavailable/);h.window.gm_authFailure();await denied;await assert.rejects(h.load('fixture'),/unavailable/);assert.equal(h.scripts.length,2);});
+
+test('Start trip turns on Google traffic once without reserving a new map', async () => {
+  const h = hookFixture();
+  const road = {coordinates: [[120,16],[120.1,16.1]]};
+  h.render(road, null, false);
+  h.visible();
+  await flush();
+  assert.equal(h.render(road, null, false).traffic, 'off');
+  const trip = route => h.render(route, null, 'trip');
+  trip(null);
+  assert.equal(trip(road).traffic, 'on');
+  trip(road).toggleTraffic();
+  trip(null);
+  assert.equal(trip({...road}).traffic, 'off');
+  trip(road).toggleTraffic();
+  assert.equal(trip(road).traffic, 'on');
+  assert.equal(h.requests, 1);
+  assert.equal(h.google, 1);
+  h.unmount();
+});
+
+test('reopening a trip loads traffic even before directions arrive', async () => {
+  const h = hookFixture();
+  h.render(null, null, 'trip');
+  h.visible();
+  await flush();
+  assert.equal(h.render(null, null, 'trip').traffic, 'on');
+  h.unmount();
+});

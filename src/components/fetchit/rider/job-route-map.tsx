@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { ChevronDown, LocateFixed, Maximize2, Minimize2 } from 'lucide-react';
 
 type Fix = RoutePoint & { accuracy: number; at: number };
-export function JobRouteMap({ pickup, dropoff, navigation = 'pickup', bookingId, stage = 'PENDING', vehicleClass = 'SEDAN', layout = 'preview', hideRouteTools = false }: { pickup: RoutePoint; dropoff: RoutePoint; navigation?: 'pickup' | 'dropoff' | 'none'; bookingId?: string; stage?: string; vehicleClass?: string; layout?: 'preview' | 'current'; hideRouteTools?: boolean }) {
+export function JobRouteMap({ pickup, dropoff, navigation = 'pickup', bookingId, stage = 'PENDING', vehicleClass = 'SEDAN', layout = 'preview', passengerRide = false, hideRouteTools = false }: { pickup: RoutePoint; dropoff: RoutePoint; navigation?: 'pickup' | 'dropoff' | 'none'; bookingId?: string; stage?: string; vehicleClass?: string; layout?: 'preview' | 'current'; passengerRide?: boolean; hideRouteTools?: boolean }) {
   const container = useRef<HTMLDivElement>(null);
   const routingAvailable = useAppStore(state => !!state.user?.roadRouting);
   const [road, setRoad] = useState<{ leg: string; route: RoadRoute | null; alternative?: RoadRoute | null; onCompare?: () => void } | null>(null);
@@ -37,10 +37,11 @@ export function JobRouteMap({ pickup, dropoff, navigation = 'pickup', bookingId,
   const canLoadRoute = activeJob && routingAvailable;
   const activeAlternative = canLoadRoute && !hideRouteTools && road?.leg === navigation ? road.alternative : null;
   const current = layout === 'current';
-  const map = useRiderJobMap(container, pickup, dropoff, canLoadRoute ? activeRoute : null, fresh, valid, activeAlternative, activeAlternative ? road?.onCompare : undefined, !current, activeJob);
+  const tripTraffic = current && passengerRide && activeJob && navigation === 'dropoff' && (stage === 'PICKED_UP' || stage === 'IN_TRANSIT');
+  const map = useRiderJobMap(container, pickup, dropoff, canLoadRoute ? activeRoute : null, fresh, valid, activeAlternative, activeAlternative ? road?.onCompare : undefined, tripTraffic ? "trip" : !current, activeJob);
   const mapLoaded = map.state === 'google' || map.state === 'standard';
   const tomTomTraffic = map.state === 'standard' && map.trafficProvider === 'tomtom';
-  const canShowTraffic = tomTomTraffic ? activeJob : map.state === 'google' && canLoadRoute && !!activeRoute;
+  const canShowTraffic = tomTomTraffic ? activeJob : map.state === 'google' && (tripTraffic || (canLoadRoute && !!activeRoute));
   const routeControls = <>
       {activeAlternative && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
         <span className="inline-flex items-center gap-2"><span className="h-1 w-5 rounded-full bg-blue-600" aria-hidden="true"/>Current route</span>
@@ -53,18 +54,21 @@ export function JobRouteMap({ pickup, dropoff, navigation = 'pickup', bookingId,
       {canLoadRoute && <RoadDirections key={`${bookingId}:${navigation}`} bookingId={bookingId!} stage={stage} vehicleClass={vehicleClass} onRoute={onRoute} autoLoad={current} onSummary={current ? onSummary : undefined} />}
       {canLoadRoute && activeRoute && <p className="text-xs text-muted-foreground">Route data © <a className="underline" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>.</p>}
   </>;
-  const trafficButton = canShowTraffic && <Button className="min-h-12 min-w-12" variant={map.traffic === 'on' ? 'secondary' : 'ghost'} aria-pressed={map.traffic === 'on'} onClick={map.toggleTraffic}>{map.traffic === 'on' ? 'Hide traffic' : 'Show traffic'}</Button>;
+  const trafficButton = canShowTraffic && <Button type="button" className={current ? 'min-h-12 min-w-12 bg-white text-foreground shadow-sm' : 'min-h-12 min-w-12'} variant={current ? 'outline' : map.traffic === 'on' ? 'secondary' : 'ghost'} aria-pressed={map.traffic === 'on'} onClick={map.toggleTraffic}>{map.traffic === 'on' ? 'Hide traffic' : 'Show traffic'}</Button>;
   return <section className={current ? 'rd-active-map' : 'min-w-0 space-y-2'} data-expanded={current && expanded ? '' : undefined} aria-label="Job route map">
     {valid ? <>
       <div className={current ? 'rd-active-map-canvas' : `relative z-0 ${expanded ? 'h-[420px]' : 'h-[220px] sm:h-[240px]'} w-full overflow-hidden rounded-xl border bg-white`} aria-busy={map.state === 'loading'}>
         <div ref={container} className="absolute inset-0" role="region" aria-label="Street map with pickup and drop-off markers" />
         {map.state === 'loading' && <div className="pointer-events-none absolute inset-0 grid place-items-center bg-white/90 text-sm" role="status">Loading map…</div>}
-        {current && mapLoaded && activeAlternative && road?.onCompare && <Button
+        {current && mapLoaded && <div className="absolute left-3 top-3 z-10 grid justify-items-start gap-1">
+          {activeAlternative && road?.onCompare && <Button
           type="button"
-          className="absolute left-3 top-3 z-10 min-h-12 bg-white text-foreground shadow-sm"
+          className="min-h-12 bg-white text-foreground shadow-sm"
           variant="outline"
           onClick={road.onCompare}
         >Compare routes</Button>}
+          {trafficButton}
+        </div>}
         {(mapLoaded || current && expanded) && <div className="absolute right-3 top-3 grid gap-1" aria-label="Map controls">
           {mapLoaded && <><Button className="min-h-12 min-w-12 bg-white text-foreground" variant="outline" aria-label="Zoom in" onClick={() => map.zoom(1)}>+</Button><Button className="min-h-12 min-w-12 bg-white text-foreground" variant="outline" aria-label="Zoom out" onClick={() => map.zoom(-1)}>−</Button></>}
           {mapLoaded && current && fresh && <Button className="min-h-12 min-w-12 bg-white text-foreground" variant="outline" aria-label="Centre on me" onClick={map.center}><LocateFixed size={19} aria-hidden="true"/></Button>}
@@ -74,7 +78,7 @@ export function JobRouteMap({ pickup, dropoff, navigation = 'pickup', bookingId,
       </div>
       {current ? (canLoadRoute || canShowTraffic) && <details ref={routeTools} className="rd-active-route-tools" hidden={hideRouteTools}>
         <summary><span>{canLoadRoute ? `Route to ${navigation === 'pickup' ? 'pickup' : 'drop-off'}` : 'Live traffic'}</span><span role="status" className="rd-active-route-status">{summary?.leg === navigation ? summary.text : ''}</span><ChevronDown size={17} aria-hidden="true"/></summary>
-        <div>{trafficButton}{routeControls}</div>
+        <div>{routeControls}</div>
       </details> : <>
         {map.state === 'error' && <p className="text-sm text-muted-foreground" role="status">Map unavailable. Use the booking addresses for directions.</p>}
         {mapLoaded && <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs text-muted-foreground">{map.state === 'google' ? 'Google Maps' : 'Standard map'}</span><div className="flex flex-wrap gap-1">{trafficButton}{fresh && <Button className="min-h-12" variant="ghost" onClick={map.center}>Centre on me</Button>}<Button className="min-h-12" variant="ghost" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? 'Collapse map' : 'Expand map'}</Button></div></div>}
