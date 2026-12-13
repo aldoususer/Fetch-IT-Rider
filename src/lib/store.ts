@@ -70,6 +70,7 @@ interface AppState {
   setUser: (u: AuthUser | null) => void;
   bootstrap: () => Promise<void>;
   logout: () => Promise<void>;
+  answerLogout: ((confirmed: boolean) => void) | null;
   // Hydrate user from the server (used after role-dependent writes).
   refreshUser: () => Promise<void>;
 }
@@ -83,6 +84,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setView: (v) => set({ view: v }),
   setPendingRole: (r) => set({ pendingRole: r }),
   setUser: (u) => {
+    get().answerLogout?.(false);
     sessionEpoch++;
     setProofDraftOwner(isAllowedRole(u?.role) ? u!.id : null);
     if (isAllowedRole(u?.role)) setPendingLogout(false);
@@ -127,8 +129,20 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (epoch === sessionEpoch) set({ startup: "unavailable" });
     }
   },
+  answerLogout: null,
   logout: async () => {
-    if (typeof window !== "undefined" && !window.confirm("Log out of Fetch-It? Unfinished delivery proof saved on this device will be removed.")) return;
+    if (get().answerLogout) return;
+    const requestedBy = get().user?.id;
+    const requestedAt = sessionEpoch;
+    const confirmed = await new Promise<boolean>(resolve => {
+      const answerLogout = (answer: boolean) => {
+        if (get().answerLogout !== answerLogout) return;
+        set({ answerLogout: null });
+        resolve(answer);
+      };
+      set({ answerLogout });
+    });
+    if (!confirmed || requestedAt !== sessionEpoch || requestedBy !== get().user?.id) return;
     const epoch = ++sessionEpoch;
     setProofDraftOwner(null);
     void setRiderPushAccount(null).catch(() => {});
@@ -151,12 +165,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       const res = await fetch("/api/auth/me", { cache: "no-store" });
       if (epoch !== sessionEpoch) return;
       if (!res.ok) {
-        if (res.status === 401 || res.status === 403) { setProofDraftOwner(null); set({ user: null, view: guestView(get().view) }); }
+        if (res.status === 401 || res.status === 403) { get().answerLogout?.(false); setProofDraftOwner(null); set({ user: null, view: guestView(get().view) }); }
         return;
       }
       const data = (await res.json()) as { user: AuthUser | null };
       if (epoch !== sessionEpoch) return;
       setProofDraftOwner(isAllowedRole(data.user?.role) ? data.user!.id : null);
+      if (data.user?.id !== get().user?.id) get().answerLogout?.(false);
       if (isAllowedRole(data.user?.role)) set({ user: data.user });
       else set({ user: null, view: guestView(get().view) });
     } catch { /* A temporary network failure must not restore or switch accounts. */ }

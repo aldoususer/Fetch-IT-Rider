@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect } from "react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useAppStore } from "@/lib/store";
 import { setRiderPushAccount } from "@/lib/rider-push";
 import { LandingView } from "@/components/fetchit/shared/landing";
@@ -8,7 +10,7 @@ import { AuthView } from "@/components/fetchit/shared/auth-view";
 import { RiderApplicationBoundary } from "@/components/fetchit/rider/rider-application";
 
 export default function Home() {
-  const { view, bootstrapped, bootstrap, startup, user } = useAppStore();
+  const { view, bootstrapped, bootstrap, startup, user, answerLogout } = useAppStore();
 
   useEffect(() => {
     void bootstrap();
@@ -73,6 +75,22 @@ export default function Home() {
   if (view === "landing") return <LandingView />;
   if (view === "login") return <AuthView initialMode="login" />;
   if (view === "signup") return <AuthView initialMode="signup" />;
-  if (view === "rider-dashboard") return <RiderApplicationBoundary key={user?.id} />;
+  if (view === "rider-dashboard") return (
+    <>
+      <RiderApplicationBoundary key={user?.id} />
+      <Dialog open={!!answerLogout} onOpenChange={open => { if (!open) answerLogout?.(false); }}>
+        <DialogContent className="sm:max-w-md" showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>Log out of Fetch-It?</DialogTitle>
+            <DialogDescription>Logging out will remove any unfinished delivery proof saved on this device.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => answerLogout?.(false)}>Stay signed in</Button>
+            <Button variant="destructive" onClick={() => answerLogout?.(true)}>Log out</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
   return <LandingView />;
 }

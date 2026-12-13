@@ -1,8 +1,8 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript');
-function authFixture(respond=async()=>Response.json({user:null}),confirm=true){
+function authFixture(respond=async()=>Response.json({user:null})){
  let state;const owners=[],cache=new Map();const exports={};
  const create=init=>{state=init(value=>{state={...state,...value};},()=>state);const hook=fn=>fn(state);hook.getState=()=>state;return hook;};
- vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/store.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports,AbortSignal,fetch:respond,window:{confirm:()=>confirm},localStorage:{getItem:k=>cache.get(k),setItem:(k,v)=>cache.set(k,v),removeItem:k=>cache.delete(k)},require:name=>name==='zustand'?{create}:name==='./proof-drafts'?{setProofDraftOwner:owner=>owners.push(owner)}:{setRiderPushAccount:async()=>{}}});
+ vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/store.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports,AbortSignal,fetch:respond,window:{},localStorage:{getItem:k=>cache.get(k),setItem:(k,v)=>cache.set(k,v),removeItem:k=>cache.delete(k)},require:name=>name==='zustand'?{create}:name==='./proof-drafts'?{setProofDraftOwner:owner=>owners.push(owner)}:{setRiderPushAccount:async()=>{}}});
  return {get state(){return state;},owners,cache};
 }
 const rider={id:'rider-a',role:'RIDER',name:'Rider'};
@@ -13,12 +13,12 @@ test('a temporary auth outage preserves proof ownership and resumes the same ses
  online=true;await h.state.bootstrap();assert.equal(h.state.bootstrapped,true);assert.equal(h.state.user.id,rider.id);assert.deepEqual(h.owners,[rider.id]);
 });
 test('cancelling logout retains the rider and proof; confirmed logout clears its cache owner',async()=>{
- const cancelled=authFixture(undefined,false);cancelled.state.setUser(rider);await cancelled.state.logout();assert.equal(cancelled.state.user.id,rider.id);assert.deepEqual(cancelled.owners,[rider.id]);
- const h=authFixture(async()=>{throw Error('Offline');});h.state.setUser(rider);await h.state.logout();assert.equal(h.state.user,null);assert.deepEqual(h.owners,[rider.id,null]);assert.equal(h.cache.get('fetchit:rider:pending-logout'),'1');
+ const cancelled=authFixture();cancelled.state.setUser(rider);const pending=cancelled.state.logout();assert.equal(cancelled.state.user.id,rider.id);cancelled.state.answerLogout(false);await pending;assert.equal(cancelled.state.answerLogout,null);assert.equal(cancelled.state.user.id,rider.id);assert.deepEqual(cancelled.owners,[rider.id]);
+ const h=authFixture(async()=>{throw Error('Offline');});h.state.setUser(rider);const signingOut=h.state.logout();h.state.answerLogout(true);await signingOut;assert.equal(h.state.user,null);assert.deepEqual(h.owners,[rider.id,null]);assert.equal(h.cache.get('fetchit:rider:pending-logout'),'1');
 });
 test('an auth response arriving after logout cannot reactivate old proof access',async()=>{
  let reply;const h=authFixture(url=>url==='/api/auth/me'?new Promise(resolve=>reply=resolve):Promise.resolve(Response.json({ok:true})));
- const boot=h.state.bootstrap();await h.state.logout();reply(Response.json({user:rider}));await boot;assert.equal(h.state.user,null);assert.deepEqual(h.owners,[null]);
+ const boot=h.state.bootstrap();const signingOut=h.state.logout();h.state.answerLogout(true);await signingOut;reply(Response.json({user:rider}));await boot;assert.equal(h.state.user,null);assert.deepEqual(h.owners,[null]);
 });
 test('proof cache ownership follows successful sign-in and rejects non-rider accounts',()=>{
  const h=authFixture();h.state.setUser(rider);h.state.setUser({...rider,id:'rider-b'});h.state.setUser({...rider,role:'CUSTOMER'});assert.deepEqual(h.owners,['rider-a','rider-b',null]);assert.equal(h.state.user,null);
@@ -41,4 +41,19 @@ test('rider offline, paused matching and current job states each offer one relev
 });
 test('empty active and history screens provide a direct path to available jobs',()=>{
  for(const tab of ['active','history']){let calls=0;const tree=out.EmptyJobs({...defaults,tab,onFindJobs:()=>calls++});nodes(tree).find(n=>n.type==='Button').props.onClick();assert.equal(calls,1);}
+});
+
+test('a stale confirmation cannot log out a replacement rider', async () => {
+ const h=authFixture();
+ h.state.setUser(rider);
+ const pending=h.state.logout();
+ const answer=h.state.answerLogout;
+ await h.state.logout();
+ assert.equal(h.state.answerLogout,answer);
+ h.state.setUser({...rider,id:'rider-b'});
+ answer(true);
+ await pending;
+ assert.equal(h.state.user.id,'rider-b');
+ assert.equal(h.state.answerLogout,null);
+ assert.deepEqual(h.owners,[rider.id,'rider-b']);
 });
