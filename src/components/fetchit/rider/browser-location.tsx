@@ -1,11 +1,11 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { type RiderFix, rememberRiderLocation, clearRiderLocation } from "@/lib/rider-location-client";
+import { rememberRiderLocation, clearRiderLocation } from "@/lib/rider-location-client";
 import { Button } from "@/components/ui/button";
 
-type Fix = { simulatedFor?: string; lat: number; lng: number; accuracy: number; at: number; speedKph?: number; heading?: number };
+type Fix = { lat: number; lng: number; accuracy: number; at: number; speedKph?: number; heading?: number };
 
-export function BrowserLocation({ pin, userId, needed, availabilityKnown = true }: { pin?: RiderFix | null; userId: string; needed: boolean; availabilityKnown?: boolean }) {
+export function BrowserLocation({ userId, needed, availabilityKnown = true }: { userId: string; needed: boolean; availabilityKnown?: boolean }) {
   const enabled = needed;
   const [fix, setFix] = useState<Fix | null>(null);
   const [sentAt, setSentAt] = useState<number | null>(null);
@@ -15,7 +15,7 @@ export function BrowserLocation({ pin, userId, needed, availabilityKnown = true 
   const latest = useRef<Fix | null>(null);
   useEffect(() => {
     if (!enabled || !needed) return;
-    if (!pin && (!window.isSecureContext || !navigator.geolocation)) return;
+    if (!window.isSecureContext || !navigator.geolocation) return;
     const controller = new AbortController();
     let busy = false;
     let lastSentFix = 0;
@@ -33,27 +33,6 @@ export function BrowserLocation({ pin, userId, needed, availabilityKnown = true 
         if (!controller.signal.aborted) { lastSentFix = point.at; setSentAt(Date.now()); setError(""); window.dispatchEvent(new CustomEvent("fetchit:rider-location", { detail: point })); }
       } catch (failure) { if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : "Couldn’t share location. Retrying…"); }
       finally { busy = false; }
-    }
-    if (pin && pin.simulatedFor === userId) {
-      const refresh = () => {
-        if (document.hidden || !navigator.onLine || controller.signal.aborted) return;
-        const at = Date.now();
-        const point = { ...pin, at, capturedAt: at };
-        latest.current = point;
-        rememberRiderLocation(userId, point);
-        setFix(point); setNow(at);
-        void publish();
-      };
-      refresh();
-      const timer = setInterval(refresh, 10000);
-      document.addEventListener('visibilitychange', refresh);
-      return () => {
-        controller.abort();
-        clearInterval(timer);
-        document.removeEventListener('visibilitychange', refresh);
-        clearRiderLocation(userId);
-        latest.current = null;
-      };
     }
     const capture = (position: GeolocationPosition) => {
       if (controller.signal.aborted) return;
@@ -82,7 +61,7 @@ export function BrowserLocation({ pin, userId, needed, availabilityKnown = true 
     document.addEventListener("visibilitychange", resume); window.addEventListener("online", resume);
     return () => { clearRiderLocation(userId); controller.abort(); navigator.geolocation.clearWatch(watch); clearInterval(timer); latest.current = null;
       document.removeEventListener("visibilitychange", resume); window.removeEventListener("online", resume); };
-  }, [enabled, needed, retry, userId, pin]);
+  }, [enabled, needed, retry, userId]);
   const fresh = needed && enabled && fix && Math.max(now, Date.now()) - fix.at <= 30_000;
   const issueLabel = /permission denied/i.test(error) ? 'Location is blocked'
     : /timed out/i.test(error) ? 'Location timed out'
@@ -92,7 +71,7 @@ export function BrowserLocation({ pin, userId, needed, availabilityKnown = true 
     <summary><span className={fresh && sentAt ? 'rd-gps-dot is-sharing' : 'rd-gps-dot'} aria-hidden="true"/><strong>{!availabilityKnown ? 'Checking location…' : error ? issueLabel : !needed ? 'Location inactive' : !enabled ? 'Location sharing off' : fresh && sentAt ? 'Location shared' : 'Finding your location…'}</strong><span className="rd-location-expand">{error ? 'Fix location' : 'Details'}</span></summary>
     <div className="rd-location-body space-y-3">
     <p className="text-sm" role="status">{!availabilityKnown ? 'Checking your availability.' : !needed ? 'Location is required to receive offers.' : error || (!fix ? 'Finding your location…' : !fresh ? 'Open Rider to refresh your location and resume offers.' : sentAt ? 'Shared for nearby offers and active jobs.' : 'Sharing location…')}</p>
-    {fresh && <div className="text-sm space-y-1"><a className="underline underline-offset-4" target="_blank" rel="noopener noreferrer" href={`https://www.openstreetmap.org/?mlat=${fix.lat}&mlon=${fix.lng}#map=17/${fix.lat}/${fix.lng}`}>{fix.lat.toFixed(6)}, {fix.lng.toFixed(6)} · View on map</a><p className="text-xs text-muted-foreground">{fix.simulatedFor ? 'Simulated location' : 'Device accuracy: ±' + Math.round(fix.accuracy) + ' m'}{fix.accuracy > 100 ? " · Approximate location; move outdoors for better accuracy." : ""}</p>{sentAt && <p className="text-xs text-muted-foreground">Last shared {new Date(sentAt).toLocaleTimeString()}</p>}</div>}
+    {fresh && <div className="text-sm space-y-1"><a className="underline underline-offset-4" target="_blank" rel="noopener noreferrer" href={`https://www.openstreetmap.org/?mlat=${fix.lat}&mlon=${fix.lng}#map=17/${fix.lat}/${fix.lng}`}>{fix.lat.toFixed(6)}, {fix.lng.toFixed(6)} · View on map</a><p className="text-xs text-muted-foreground">Device accuracy: ±{Math.round(fix.accuracy)} m{fix.accuracy > 100 ? " · Approximate location; move outdoors for better accuracy." : ""}</p>{sentAt && <p className="text-xs text-muted-foreground">Last shared {new Date(sentAt).toLocaleTimeString()}</p>}</div>}
     {enabled && error && <Button size="sm" variant="outline" onClick={() => { setError(""); setFix(null); setSentAt(null); setRetry(value => value + 1); }}>Retry location</Button>}
     {needed && !error && <p className="text-xs text-muted-foreground">Keep Rider open to keep sharing location.</p>}
     </div>

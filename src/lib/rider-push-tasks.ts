@@ -1,4 +1,3 @@
-import { riderGroup } from './qa-dispatch';
 import { freshPresenceWhere } from './matching-policy';
 import { createHash } from 'node:crypto';
 import type { Booking, Prisma, PrismaClient } from '@prisma/client';
@@ -36,7 +35,7 @@ function bookingStillRelevant(booking: PushBooking, kind: Kind, userId?: string,
   return booking.status === 'PENDING' && !booking.riderId && (!userId || !booking.excludedRiderIds.includes(userId));
 }
 function recipientWhere(booking: Booking, kind: Kind, now = new Date()): Prisma.UserWhereInput {
-  return { role: 'RIDER', isBanned: false, AND: [riderGroup(booking.customerId)], ...(kind === 'CANCELLED' ? { id: booking.riderId! } : {
+  return { role: 'RIDER', isBanned: false, ...(kind === 'CANCELLED' ? { id: booking.riderId! } : {
     riderCoverageAreas: { hasSome: bookingCoverageAreas(booking) }, riderProfile: { vehicleClass: booking.vehicleClass }, riderPresence: { ...freshPresenceWhere(now), lat: { gte: -90, lte: 90 }, lng: { gte: -180, lte: 180 } },
     riderApprovals: { some: { vehicleClass: booking.vehicleClass, service: booking.type, ...liveApprovalWhere(now) } },
     ...(kind === 'NEW_REQUEST' ? { bookingsAsRider: { none: { id: { not: booking.id }, status: { in: [...active] } } } } : { id: booking.riderId! }),

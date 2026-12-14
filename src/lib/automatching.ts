@@ -1,4 +1,3 @@
-import { riderGroup } from './qa-dispatch';
 import { planningTravelSeconds } from "./eta-policy";
 import { distanceMeters } from './road-routing';
 import { randomUUID } from 'node:crypto';
@@ -49,7 +48,7 @@ async function* chooseRiders(db: PrismaClient, booking: Booking, capKm: number) 
     status: 'DELIVERED', deliveredAt: { gte: start, lt: end },
   };
   const latitudeRange = radiusKm / 110, longitudeRange = latitudeRange / Math.max(.01, Math.cos(booking.pickupLat * Math.PI / 180));
-  const riders = await db.user.findMany({ where: { role: 'RIDER', isBanned: false, AND: [riderGroup(booking.customerId)], id: { notIn: booking.excludedRiderIds }, riderCoverageAreas: { hasSome: bookingCoverageAreas(booking) },
+  const riders = await db.user.findMany({ where: { role: 'RIDER', isBanned: false, id: { notIn: booking.excludedRiderIds }, riderCoverageAreas: { hasSome: bookingCoverageAreas(booking) },
     riderProfile: { vehicleClass: booking.vehicleClass }, riderPresence: { ...freshPresenceWhere(now), lat: { gte: booking.pickupLat - latitudeRange, lte: booking.pickupLat + latitudeRange }, lng: { gte: booking.pickupLng - longitudeRange, lte: booking.pickupLng + longitudeRange } },
     bookingsAsRider: { none: { status: { in: [...activeRiderStatuses] } } },
     riderApprovals: { some: { vehicleClass: booking.vehicleClass, service: booking.type, ...liveApprovalWhere(now) } },

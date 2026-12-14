@@ -2,7 +2,6 @@
 import { startBookingTiming } from "@/lib/booking-client-timing";
 import { readProofDraft, removeProofDraft, retainActiveProofDrafts } from '@/lib/proof-drafts';
 import { savedMutation } from "@/lib/booking-mutation-client";
-import { isQaRider } from '@/lib/qa-dispatch';
 import { GoOnlineDialog } from './go-online-dialog';
 import { OfferCountdown } from './offer-countdown';
 import { acceptRiderBooking, type AcceptancePhase } from '@/lib/rider-acceptance-client';
@@ -148,14 +147,12 @@ function riderShare(job: Job) {
 
 export function RiderDashboard() {
   const user = useAppStore((s) => s.user) as AuthUser | null;
-  const qaId = user && isQaRider(user.id) ? user.id : undefined;
   const logout = useAppStore((s) => s.logout);
   const refreshUser = useAppStore((s) => s.refreshUser);
   const { toast } = useToast();
 
   const alerts = useRiderAlerts(user?.id ?? "");
   const statusLock = useRef(false);
-  const [testPin, setTestPin] = useState<RiderFix | null>(null);
   const [onlineSetupOpen, setOnlineSetupOpen] = useState(false);
   const [profile, setProfile] = useState<RiderProfileData | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -312,7 +309,6 @@ export function RiderDashboard() {
       const res = await fetch("/api/rider/status", { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(15000), body: JSON.stringify({ online: next, ...(next ? { location, notificationPermission: Notification.permission } : {}) }) });
       const data = await res.json().catch(() => null);
       if (!res.ok || typeof data?.isOnline !== 'boolean') throw new Error(data?.error || "Couldn’t confirm your availability. Refresh to check your status before retrying.");
-      if (qaId) setTestPin(data.isOnline && location?.simulatedFor === qaId ? location : null);
       statsRequest.current++; if (data.isOnline && location && user) rememberRiderLocation(user.id, location);
       setStats(previous => previous ? { ...previous, isOnline: data.isOnline, matchingReady: data.isOnline } : previous);
       void refreshUser().catch(() => {});
@@ -454,10 +450,6 @@ export function RiderDashboard() {
       </div>
     </div></header>
     <main className="rd-main rd-four-main">
-      {qaId && <div className="rd-notice flex flex-wrap items-center justify-between gap-2">
-        <span>{testPin?.simulatedFor === qaId ? 'Test pin · ' + testPin.lat.toFixed(6) + ', ' + testPin.lng.toFixed(6) : 'Test account · Only test bookings'}</span>
-        <Button size="sm" variant="outline" disabled={!stats || statusPending || !!feePause || !connected} onClick={() => setOnlineSetupOpen(true)}>Test location</Button>
-      </div>}
       <header className="rd-board-heading">
         <div>
           <h1 ref={workspaceHeading} tabIndex={-1}>{tab === 'active' ? 'Active jobs' : dock.find(item => item.tab === tab)?.label}</h1>
@@ -470,7 +462,7 @@ export function RiderDashboard() {
           : tab !== 'earnings' && <Button variant="outline" size="sm" disabled={refreshing || !connected} onClick={() => void refreshBoard()} aria-label="Refresh jobs"><RefreshCw size={18} className={refreshing ? 'animate-spin' : ''}/><span>Refresh</span></Button>}
       </header>
       {boardIssue && tab !== 'earnings' && <div className="rd-notice" role="status"><p>{boardIssue}</p><Button variant="outline" disabled={!connected || refreshing} onClick={() => void refreshBoard()}>Retry connection</Button></div>}
-      {user && <div hidden={tab !== 'available' && tab !== 'active'}><BrowserLocation pin={qaId && testPin?.simulatedFor === qaId ? testPin : null} key={user.id} userId={user.id} needed={!!stats?.isOnline || !!stats?.trackingRequired} availabilityKnown={!!stats}/></div>}
+      {user && <div hidden={tab !== 'available' && tab !== 'active'}><BrowserLocation key={user.id} userId={user.id} needed={!!stats?.isOnline || !!stats?.trackingRequired} availabilityKnown={!!stats}/></div>}
       <div key={tab} className="rd-page-panel">
         {feePause && (tab === "dashboard" || tab === "available" || tab === "earnings") && <div className="rd-fee-pause-notice" role="status">
           <div><strong>{pesos.format(feePause.overdueCents / 100)} in overdue {feePause.mode === "test" ? "test fees" : "booking fees"}</strong>
@@ -561,7 +553,7 @@ export function RiderDashboard() {
         </button>)}
       </div>
     </nav>
-    {onlineSetupOpen && !feePause && <GoOnlineDialog qaId={qaId} initialPin={qaId && testPin?.simulatedFor === qaId ? testPin : null} open onOpenChange={setOnlineSetupOpen} isOnline={!!stats?.isOnline} onGoOffline={()=>toggleOnline(false, undefined, true)} notificationsReady={deviceNotificationsReady} enableNotifications={alerts.enableBrowser} onReady={async fix=>{await toggleOnline(true,fix);void loadStats();}}/>}
+    {onlineSetupOpen && !feePause && <GoOnlineDialog open onOpenChange={setOnlineSetupOpen} isOnline={!!stats?.isOnline} onGoOffline={()=>toggleOnline(false, undefined, true)} notificationsReady={deviceNotificationsReady} enableNotifications={alerts.enableBrowser} onReady={async fix=>{await toggleOnline(true,fix);void loadStats();}}/>}
     <RiderAccountProfile showReviews open={profileOpen} onOpenChange={setProfileOpen}/>
     <Dialog open={!!activeJob} onOpenChange={open=>{if(!open)closeJob();}}><DialogContent fullScreenOnMobile className={cn("rd-job-screen", reviewingRequest && "rd-offer-sheet")} data-service={activeJob?.type} showCloseButton={false} onCloseAutoFocus={event=>{event.preventDefault();(lastJobTrigger.current?.isConnected?lastJobTrigger.current:workspaceHeading.current)?.focus({preventScroll:true});}}>
       {reviewingRequest && <OfferSheetHandle onDismiss={closeJob}/>}

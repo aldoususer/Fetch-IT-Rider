@@ -5,7 +5,7 @@ function load(file, imports = {}, globals = {}) { const feeGuard = { readRiderFe
   imports = { "./booking-client-timing": { startBookingTiming: () => ({ headers: {}, response() {}, finish() {} }) }, "./booking-mutation-client": { savedMutation: async () => null }, ...imports };
   const exports = {};
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
-    { exports, Date, Error, Response, AbortSignal, setTimeout, clearTimeout, console, require(name) { if (name === './qa-dispatch' || name === '@/lib/qa-dispatch') return require('./qa-dispatch.cjs');  if (!(name in imports)) throw Error(name); return imports[name]; }, ...globals });
+    { exports, Date, Error, Response, AbortSignal, setTimeout, clearTimeout, console, require(name) { if (!(name in imports)) throw Error(name); return imports[name]; }, ...globals });
   return exports;
 }
 const fix = (age = 0, extra = {}) => ({ lat: 16.0206, lng: 120.2321, accuracy: 10, capturedAt: Date.now() - age, ...extra });
@@ -129,28 +129,4 @@ test('combined acceptance retains online, device subscription, approval, vehicle
 test('combined acceptance still rejects open-list claims while dispatch is searching or offering', async () => {
   for (const phase of ['SEARCHING', 'OFFERED', 'DONE']) await assert.rejects(reservation({ phase }).run(policy.onlineLocationInput(fix())), /offered/);
   await reservation({ phase: 'OPEN' }).run(policy.onlineLocationInput(fix()));
-});
-
-test('only the designated rider can send and reuse its test pin without GPS', async () => {
-  const { allowsLocation, isQaRider, sameDispatchGroup, customerGroup } = require('./qa-dispatch.cjs');
-  const prefix = 'demo_activity_rider_qa_20261213_v1_';
-  const id = prefix + 'car21', customer = prefix + 'reward2';
-  const pin = fix(0, { simulatedFor: id });
-  assert.equal(isQaRider('car21@qa.invalid'), false);
-  assert.equal(isQaRider(customer), false);
-  assert.equal(allowsLocation(id, pin), true);
-  assert.equal(allowsLocation(prefix + 'car22', pin), false);
-  assert.equal(allowsLocation('regular', { simulatedFor: 'regular' }), false);
-  assert.equal(allowsLocation('regular', fix()), true);
-  assert.equal(customerGroup(id).customerId, customer);
-  assert.equal(customerGroup('regular').customerId.not, customer);
-  for (const left of [customer, 'real']) for (const right of [id, 'regular'])
-    assert.equal(sameDispatchGroup(left, right), (left === customer) === (right === id));
-  const h = client();
-  h.setPermission('denied');
-  h.api.rememberRiderLocation(id, pin);
-  assert.equal((await h.api.acceptanceLocation(id)).simulatedFor, id);
-  await assert.rejects(h.api.acceptanceLocation('regular'), /blocked/);
-  h.api.clearRiderLocation(id);
-  await assert.rejects(h.api.acceptanceLocation(id), /blocked/);
 });

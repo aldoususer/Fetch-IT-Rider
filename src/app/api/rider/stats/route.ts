@@ -1,4 +1,3 @@
-import { customerGroup } from '@/lib/qa-dispatch';
 import { availableRequestWhere, usableMatchingLocation } from '@/lib/matching-policy';
 import { staleRequestWhere } from "@/lib/job-expiry";
 import { riderCoverageMatches } from "@/lib/rider-coverage";
@@ -43,7 +42,7 @@ export async function GET(request: Request) {
   if (matchingReady && rider?.riderPresence?.isOnline && !rider.isBanned && rider.riderProfile?.vehicleClass) {
     const approvals = await db.riderServiceApproval.findMany({ where: { userId: session.uid, vehicleClass: rider.riderProfile.vehicleClass, ...liveApprovalWhere() } });
     const candidates = await db.booking.findMany({
-      where: { AND: [customerGroup(session.uid), dispatchPaymentWhere, { NOT: staleRequestWhere() }, availableRequestWhere(session.uid)], vehicleClass: rider.riderProfile.vehicleClass, type: { in: [...new Set(approvals.map(a => a.service))] }, OR: [{ scheduledAt: null }, { scheduledAt: { lte: new Date() } }] },
+      where: { AND: [dispatchPaymentWhere, { NOT: staleRequestWhere() }, availableRequestWhere(session.uid)], vehicleClass: rider.riderProfile.vehicleClass, type: { in: [...new Set(approvals.map(a => a.service))] }, OR: [{ scheduledAt: null }, { scheduledAt: { lte: new Date() } }] },
       select: { type: true, vehicleClass: true, pickupLat: true, pickupLng: true, dropoffLat: true, dropoffLng: true },
     });
     available = candidates.filter(job => riderCoverageMatches(rider.riderCoverageAreas, job) && approvals.some(a => a.service === job.type && approvalCoversRoute(a, job))).length;
@@ -58,7 +57,7 @@ export async function GET(request: Request) {
     db.booking.aggregate({ where: { riderId: session.uid, demoPayoutAt: { not: null } }, _sum: { demoRiderEarnings: true } }),
   ]);
   const matchedOffers = !feePause && rider ? await db.booking.findMany({
-    where: { ...customerGroup(session.uid), riderId: session.uid, status: "MATCHED", OR: [{ assignmentExpiresAt: null }, { assignmentExpiresAt: { gt: new Date() } }] },
+    where: { riderId: session.uid, status: "MATCHED", OR: [{ assignmentExpiresAt: null }, { assignmentExpiresAt: { gt: new Date() } }] },
     select: { pickupLat: true, pickupLng: true, dropoffLat: true, dropoffLng: true },
   }) : [];
   return NextResponse.json({

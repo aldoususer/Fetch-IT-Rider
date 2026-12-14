@@ -17,6 +17,7 @@ export function freshPresenceWhere(now = new Date()): Prisma.RiderPresenceWhereI
   return { isOnline: true, OR: [{ offerPausedUntil: null }, { offerPausedUntil: { lte: now } }], lat: { not: null }, lng: { not: null }, locationAt: { gte: new Date(now.getTime() - MATCH_LOCATION_MAX_MS), lte: new Date(now.getTime() + 5000) }, locationAccuracy: { gte: 0, lte: MATCH_ACCURACY_METERS } };
 }
 export function onlineLocationInput(value: unknown, now = Date.now()) {
+  if (value && typeof value === 'object' && 'simulatedFor' in value) throw new Error('Refresh Rider and share your device location.');
   const fix = value as { lat: number; lng: number; accuracy: number; capturedAt: number } | null;
   if (!fix || !validRoutePoint(fix) || !Number.isFinite(fix.capturedAt) || now - fix.capturedAt > ACCEPT_LOCATION_MAX_MS || fix.capturedAt > now + 5000 ||
       !Number.isFinite(fix.accuracy) || fix.accuracy < 0 || fix.accuracy > MATCH_ACCURACY_METERS) throw new Error('Share a fresh, accurate location to continue. Turn on device location and try again outdoors.');
