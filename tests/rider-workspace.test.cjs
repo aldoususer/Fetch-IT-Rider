@@ -1,5 +1,5 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const vm=require('node:vm');const ts=require('typescript');
-function load(file,deps={},globals={}){deps={'@/lib/booking-client-timing':{startBookingTiming:()=>({headers:{},response(){},finish(){}})},'@/lib/booking-mutation-client':{savedMutation:async()=>null},...deps};const exports={};const compiled=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;vm.runInNewContext(compiled,{exports,Date,Number,Error,URL,AbortController,AbortSignal,require(name){if(name==="@/lib/fare-policy")return require("./helpers/fare-policy.cjs");if(name in deps)return deps[name];throw Error('Unexpected dependency '+name);},...globals});return exports;}
+function load(file,deps={},globals={}){deps={'@/lib/booking-client-timing':{startBookingTiming:()=>({headers:{},response(){},finish(){}})},'@/lib/booking-mutation-client':{savedMutation:async()=>null},...deps};const exports={};const compiled=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;vm.runInNewContext(compiled,{exports,Date,Number,Error,URL,AbortController,AbortSignal,require(name){if(name==="@/lib/online-funding"||name==="./online-funding")return load("src/lib/online-funding.ts");if(name==="@/lib/fare-policy")return require("./helpers/fare-policy.cjs");if(name in deps)return deps[name];throw Error('Unexpected dependency '+name);},...globals});return exports;}
 const ui=load('src/lib/rider-workspace.ts'),policy=load('src/lib/payment-policy.ts');
 
 test('history displays the actual finished time and labels missing legacy timestamps honestly',()=>{
@@ -94,7 +94,18 @@ test('cash activity splits confirmed cash into rider earnings and saved fees wit
   './rider-cash-fee-calculation': calculator,
   './rider-fee-deadline': { riderFeeDeadline }, './rider-fee-xendit-ledger': {},
  });
- const tx = { booking: { findMany: async ({ where }) => {
+ const tx = { booking: {
+  aggregate: async ({ where }) => {
+    assert.equal(where.riderId, 'rider-a');
+    assert.equal(where.demoPayoutAt, null);
+    assert.equal(where.paymentMethod.not, 'CASH');
+    return { _sum: { demoRiderEarnings: '73.00' } };
+  },
+  findMany: async ({ where }) => {
+   if (where.paymentMethod.not === 'CASH') {
+     assert.equal(where.rewardDiscount.gt, 0);
+     return [{ demoRiderEarnings: '73.00', rewardDiscount: '60.00' }];
+   }
    queries++;
    assert.equal(where.riderId, 'rider-a');
    assert.equal(where.status, 'DELIVERED');
@@ -131,7 +142,7 @@ test('cash activity splits confirmed cash into rider earnings and saved fees wit
  const response = await api.GET(request);
  assert.equal(response.headers.get('cache-control'), 'private, no-store');
  assert.deepEqual(await response.json(), {
-   collected: 154.36, riderEarnings: 144.36, rewardCredits: 0, rewardTestPaid: 0, rewardTestPending: 0, bookingFees: 10, remitted: 4.33, outstanding: 5.67, deadline: null, credit: 0, faresNeedingReview: 2, hasMoreHistory: false,
+   onlineAwaiting: 73, onlineRewardCredits: 60, collected: 154.36, riderEarnings: 144.36, rewardCredits: 0, rewardTestPaid: 0, rewardTestPending: 0, bookingFees: 10, remitted: 4.33, outstanding: 5.67, deadline: null, credit: 0, faresNeedingReview: 2, hasMoreHistory: false,
    history: [{ id: 'entry-1', amount: 4.33, reference: 'RECEIPT-1', reason: null, createdAt: '2026-11-30T01:00:00.000Z', reversalOf: null, reversed: false }],
  });
 });

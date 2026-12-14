@@ -21,6 +21,7 @@ export function JobHistoryRow({ job, onOpen }: { job: RiderJob; onOpen: () => vo
 
 export function JobHistorySummary({ job, offline = false, onEarnings }: { job: RiderJob; offline?: boolean; onBack?: () => void; onEarnings?: () => void }) {
   const [routeOpen, setRouteOpen] = useState(false);
+  const [paymentOpen, setPaymentOpen] = useState(false);
   const time = historyJobTime(job);
   return <div className="rd-history-summary rd-flow-body" data-service={job.type}>
     <section className="rd-receipt-heading">
@@ -33,7 +34,7 @@ export function JobHistorySummary({ job, offline = false, onEarnings }: { job: R
       <div className="rd-receipt-facts"><span>{job.type === 'RIDE' ? `${job.passengers ?? 1} ${(job.passengers ?? 1) === 1 ? 'passenger' : 'passengers'}` : `${job.cargoWeightKg} kg cargo`}</span><span>{job.distanceKm} km</span></div>
       <details className="rd-details" onToggle={event => setRouteOpen(event.currentTarget.open)}><summary>View route map<ChevronDown size={16} aria-hidden="true"/></summary>{routeOpen && <JobRouteMap pickup={{lat:job.pickupLat,lng:job.pickupLng}} dropoff={{lat:job.dropoffLat,lng:job.dropoffLng}} navigation="none"/>}</details>
     </section>
-    <details className="rd-details"><summary>Payment details<ChevronDown size={16} aria-hidden="true"/></summary><PaymentCard embedded bookingId={job.id} role="RIDER" summaryOnly readOnly={offline}/></details>
+    <details className="rd-details" onToggle={event => setPaymentOpen(event.currentTarget.open)}><summary>Payment details<ChevronDown size={16} aria-hidden="true"/></summary>{paymentOpen && <PaymentCard embedded bookingId={job.id} role="RIDER" summaryOnly readOnly={offline}/>}</details>
     <div className="rd-receipt-actions">
       {job.status === 'DELIVERED' && onEarnings && <Button variant="outline" className="min-h-12" onClick={onEarnings}>View earnings</Button>}
       <a href={`mailto:fetchitsupport@gmail.com?subject=${encodeURIComponent(`Booking review · ${job.refCode}`)}`}>Get booking help</a>

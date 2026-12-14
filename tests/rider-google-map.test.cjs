@@ -112,3 +112,15 @@ test('TomTom starts at passenger pickup verification and respects Hide through r
     h.unmount();
   }
 });
+
+test('closing a job survives a detached map provider throwing during cleanup', async () => {
+  const h = hookFixture();
+  h.render();
+  h.visible();
+  await flush();
+  assert.equal(h.google, 1);
+  let calls = 0;
+  h.adapters[0].destroy = () => { calls++; throw Error('Already detached'); };
+  assert.doesNotThrow(() => h.unmount());
+  assert.equal(calls, 1);
+});

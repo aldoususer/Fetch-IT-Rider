@@ -1,4 +1,5 @@
 "use client";
+import { JobRecovery } from "./job-recovery";
 import { startBookingTiming } from "@/lib/booking-client-timing";
 import { readProofDraft, removeProofDraft, retainActiveProofDrafts } from '@/lib/proof-drafts';
 import { savedMutation } from "@/lib/booking-mutation-client";
@@ -555,12 +556,19 @@ export function RiderDashboard() {
     </nav>
     {onlineSetupOpen && !feePause && <GoOnlineDialog open onOpenChange={setOnlineSetupOpen} isOnline={!!stats?.isOnline} onGoOffline={()=>toggleOnline(false, undefined, true)} notificationsReady={deviceNotificationsReady} enableNotifications={alerts.enableBrowser} onReady={async fix=>{await toggleOnline(true,fix);void loadStats();}}/>}
     <RiderAccountProfile showReviews open={profileOpen} onOpenChange={setProfileOpen}/>
-    <Dialog open={!!activeJob} onOpenChange={open=>{if(!open)closeJob();}}><DialogContent fullScreenOnMobile className={cn("rd-job-screen", reviewingRequest && "rd-offer-sheet")} data-service={activeJob?.type} showCloseButton={false} onCloseAutoFocus={event=>{event.preventDefault();(lastJobTrigger.current?.isConnected?lastJobTrigger.current:workspaceHeading.current)?.focus({preventScroll:true});}}>
+    <JobRecovery job={activeJob}><Dialog open={!!activeJob} onOpenChange={open=>{if(!open)closeJob();}}><DialogContent fullScreenOnMobile className={cn("rd-job-screen", reviewingRequest && "rd-offer-sheet")} data-service={activeJob?.type} showCloseButton={false} onCloseAutoFocus={event=>{event.preventDefault();(lastJobTrigger.current?.isConnected?lastJobTrigger.current:workspaceHeading.current)?.focus({preventScroll:true});}}>
       {reviewingRequest && <OfferSheetHandle onDismiss={closeJob}/>}
       {activeJob && <><div className="rd-job-screen-heading"><Button variant="ghost" onClick={closeJob} aria-label="Back to jobs"><ArrowLeft size={20}/><span>Back</span></Button><DialogHeader><DialogTitle>{isHistoryJob(activeJob)?'Booking summary': ['PENDING','MATCHED'].includes(activeJob.status)?'Review request':'Current job'} <span className="rd-job-reference">· {activeJob.refCode}</span></DialogTitle><DialogDescription className="rd-job-heading-meta"><RiderServiceBadge type={activeJob.type}/><span role="status">{activeJobStatusLabel(activeJob.status, activeJob.type === 'RIDE', pickupStage, riderAtDropoff || !!activeJob.customerDropoffConfirmedAt)}</span></DialogDescription></DialogHeader></div>
         {isHistoryJob(activeJob)?<JobHistorySummary key={activeJob.id} job={activeJob} offline={!connected} onBack={closeJob} onEarnings={()=>navigation.navigate('earnings',null,true)}/>:['PENDING','MATCHED'].includes(activeJob.status)?<JobPreview key={activeJob.id} job={activeJob} acceptanceBlock={feePause ? pauseReason : !connected ? "Reconnect to accept this request." : boardConnection.status !== "connected" ? "Checking current job availability. Wait for the connection to recover." : !stats || statsError ? "Check your availability before accepting." : activeJob.status === "PENDING" && (stats.offeredJobs??0)>0 ? "Accept or decline your exclusive offer before choosing another request." : activeJob.status === "PENDING" && stats.activeJobs > 0 ? "Finish your active booking before accepting another request." : undefined} onAccept={onPhase=>accept(activeJob,onPhase)} onReleased={()=>{navigation.navigate(tab,null,true);void refreshBoard();}}/>
-          : <ActiveJobFlow key={activeJob.id} job={activeJob} pickupStage={pickupStage} onPickupStageChange={onPickupStageChange} riderAtDropoff={riderAtDropoff} onDropoffArrival={markRiderAtDropoff} connected={connected} connectionReady={connected && boardConnection.status === "connected"} onDraftChange={dirty=>{detailDirty.current=dirty;}} onUpdated={updated=>{setActiveJob(previous=>previous?mergeRiderJob(previous,{...previous,...updated}):previous);void loadJobs().catch(()=>{});void loadStats();}} onClose={closeJob}/>}</>}
-    </DialogContent></Dialog>
+          : <ActiveJobFlow key={activeJob.id} job={activeJob} pickupStage={pickupStage} onPickupStageChange={onPickupStageChange} riderAtDropoff={riderAtDropoff} onDropoffArrival={markRiderAtDropoff} connected={connected} connectionReady={connected && boardConnection.status === "connected"} onDraftChange={dirty=>{detailDirty.current=dirty;}} onUpdated={updated=>{
+            if (updated.id && updated.id !== activeJob.id) return;
+            const next = mergeRiderJob(activeJob, { ...activeJob, ...updated });
+            if (isHistoryJob(next)) knownJobs.current.set(next.id, next);
+            setActiveJob(previous => previous?.id === next.id ? mergeRiderJob(previous, next) : previous);
+            void loadJobs().catch(()=>{});
+            void loadStats();
+          }} onClose={closeJob}/>}</>}
+    </DialogContent></Dialog></JobRecovery>
   </div>;
 }
 

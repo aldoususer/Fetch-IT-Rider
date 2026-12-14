@@ -5,6 +5,14 @@ import { GOOGLE_MAP_FAILURE, loadRiderGoogleMaps } from '@/lib/rider-google-maps
 import { googleRiderMap, standardRiderMap, type RiderMap } from '@/lib/rider-map-renderer';
 import type { RoadRoute, RoutePoint } from '@/lib/road-routing';
 
+// A provider may throw while removing a detached map or a traffic overlay.
+// Clear the reference first so a failed teardown cannot break the receipt.
+function disposeMap(adapter: { current: RiderMap | null }) {
+  const map = adapter.current;
+  adapter.current = null;
+  try { map?.destroy(); } catch { console.warn("Rider map cleanup failed"); }
+}
+
 type TrafficProvider = 'google' | 'tomtom' | null;
 
 export function useRiderJobMap(host: RefObject<HTMLDivElement | null>, pickup: RoutePoint, dropoff: RoutePoint, road: RoadRoute | null, rider: RoutePoint | null, valid: boolean, alternative?: RoadRoute | null, onCompare?: () => void, autoTraffic: boolean | 'trip' = true, activeJob = false) {
@@ -46,7 +54,7 @@ export function useRiderJobMap(host: RefObject<HTMLDivElement | null>, pickup: R
     const sync = () => { adapter.current?.route(latest.current.road, latest.current.alternative, latest.current.onCompare); adapter.current?.rider(latest.current.rider); };
     const fallback = async (tomTom = false) => {
       if (disposed || fallingBack) return;
-      fallingBack = true; trafficEnabled.current = false; setTraffic('off'); adapter.current?.destroy(); adapter.current = null;
+      fallingBack = true; trafficEnabled.current = false; setTraffic('off'); disposeMap(adapter);
       provider.current = null;
       setTrafficProvider(null);
       try {
@@ -92,7 +100,7 @@ export function useRiderJobMap(host: RefObject<HTMLDivElement | null>, pickup: R
     const resize = new ResizeObserver(() => adapter.current?.resize()); resize.observe(element);
     const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) { observer?.disconnect(); void start(); } }, { rootMargin: '100px' });
     if (observer) observer.observe(element); else void start();
-    return () => { disposed = true; controller.abort(); observer?.disconnect(); resize.disconnect(); window.removeEventListener(GOOGLE_MAP_FAILURE, failed); adapter.current?.destroy(); adapter.current = null; };
+    return () => { disposed = true; controller.abort(); observer?.disconnect(); resize.disconnect(); window.removeEventListener(GOOGLE_MAP_FAILURE, failed); disposeMap(adapter); };
     // Route, GPS, stage and resize updates must not create billable maps.
   }, [host, pickup.lat, pickup.lng, dropoff.lat, dropoff.lng, valid, setMapTraffic]);
   return { state, traffic, trafficProvider, toggleTraffic: () => {
