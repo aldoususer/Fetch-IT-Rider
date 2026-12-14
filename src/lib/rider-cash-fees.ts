@@ -1,4 +1,5 @@
 import { onlineFunding } from "./online-funding";
+import { ONLINE_SHARE_PAID, REWARD_SHARE_PAID } from "./payout-shares";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { calculateCashFeeTotals } from "./rider-cash-fee-calculation";
 import { riderFeeDeadline } from "./rider-fee-deadline";
@@ -52,10 +53,19 @@ export async function readRiderCashActivity(db: PrismaClient, riderId: string, p
     const onlineTotal = await tx.booking.aggregate({ where: onlineWhere, _sum: { demoRiderEarnings: true } });
     const online = await tx.booking.findMany({
       where: { ...onlineWhere, rewardDiscount: { gt: 0 } },
-      select: { demoRiderEarnings: true, rewardDiscount: true },
+      select: { demoRiderEarnings: true, rewardDiscount: true,
+        paymentEvents: { where: { action: { in: [ONLINE_SHARE_PAID, REWARD_SHARE_PAID] } }, select: { action: true, amount: true } } },
     });
-    const onlineCredits = online.reduce((sum, row) =>
-      sum + onlineFunding(row.demoRiderEarnings, row.rewardDiscount).rewardCents, 0);
+    let onlineCredits = 0;
+    let paidShareCents = 0;
+    for (const row of online) {
+      if (!row.paymentEvents.some(event => event.action === REWARD_SHARE_PAID)) {
+        onlineCredits += onlineFunding(row.demoRiderEarnings, row.rewardDiscount).rewardCents;
+      }
+      for (const event of row.paymentEvents) {
+        paidShareCents += Math.round(Number(event.amount ?? 0) * 100);
+      }
+    }
     const ledger = await tx.riderFeeRemittance.aggregate({ where: { riderId }, _sum: { amount: true } });
     const remittedCents = Math.round(Number(ledger._sum.amount ?? 0) * 100);
     const outstanding = Math.max(0, feeCents - remittedCents) / 100;
@@ -82,7 +92,7 @@ export async function readRiderCashActivity(db: PrismaClient, riderId: string, p
       collected: collectedCents / 100,
       riderEarnings: (collectedCents - feeCents + rewardCreditCents) / 100,
       rewardCredits: rewardCreditCents / 100,
-      onlineAwaiting: Number(onlineTotal._sum.demoRiderEarnings ?? 0),
+      onlineAwaiting: (Math.round(Number(onlineTotal._sum.demoRiderEarnings ?? 0) * 100) - paidShareCents) / 100,
       onlineRewardCredits: onlineCredits / 100,
       rewardTestPaid: rewardTestPaidCents / 100,
       rewardTestPending: rewardTestPendingCents / 100,

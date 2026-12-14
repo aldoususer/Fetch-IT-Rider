@@ -12,6 +12,8 @@ import { getRiderSession } from "@/lib/rider-access";
 import { cancellationDay, offersPaused, pauseMessage } from '@/lib/rider-cancellation-policy';
 import { riderCancellationSummary } from '@/lib/rider-cancellation';
 import { readCashEarningsByDay } from '@/lib/rider-cash-fees';
+import { ONLINE_SHARE_PAID, REWARD_SHARE_PAID } from "@/lib/payout-shares";
+import type { Prisma } from "@prisma/client";
 
 import { feeOfferPauseMessage, readRiderFeeOfferPause, takeRiderOfflineForFees } from "@/lib/rider-fee-offer-pause";
 
@@ -52,10 +54,18 @@ export async function GET(request: Request) {
     _sum: { totalFare: true },
   });
 
-  const [demoEarnings, demoPaidOut] = await Promise.all([
-    db.booking.aggregate({ where: { riderId: session.uid, status: "DELIVERED", paymentStatus: "PAID", paymentMethod: { not: "CASH" } }, _sum: { demoRiderEarnings: true } }),
-    db.booking.aggregate({ where: { riderId: session.uid, status: "DELIVERED", paymentStatus: "PAID", paymentMethod: { not: "CASH" }, demoPayoutAt: { not: null } }, _sum: { demoRiderEarnings: true } }),
-  ]);
+  const online = { riderId: session.uid, status: "DELIVERED", paymentStatus: "PAID",
+    paymentMethod: { not: "CASH" } } satisfies Prisma.BookingWhereInput;
+  const [demoEarnings, fullyPaid, partlyPaid] = await db.$transaction([
+    db.booking.aggregate({ where: online, _sum: { demoRiderEarnings: true } }),
+    db.booking.aggregate({ where: { ...online, demoPayoutAt: { not: null } }, _sum: { demoRiderEarnings: true } }),
+    db.paymentEvent.aggregate({
+      where: { booking: { ...online, demoPayoutAt: null }, action: { in: [ONLINE_SHARE_PAID, REWARD_SHARE_PAID] } },
+      _sum: { amount: true },
+    }),
+  ], { isolationLevel: "RepeatableRead" });
+  const paidOut = (Math.round(Number(fullyPaid._sum.demoRiderEarnings ?? 0) * 100) +
+    Math.round(Number(partlyPaid._sum.amount ?? 0) * 100)) / 100;
   const matchedOffers = !feePause && rider ? await db.booking.findMany({
     where: { riderId: session.uid, status: "MATCHED", OR: [{ assignmentExpiresAt: null }, { assignmentExpiresAt: { gt: new Date() } }] },
     select: { pickupLat: true, pickupLng: true, dropoffLat: true, dropoffLng: true },
@@ -76,8 +86,8 @@ export async function GET(request: Request) {
     isOnline: !feePause && (rider?.riderPresence?.isOnline ?? false),
     earnings: Number(earningsResult._sum.totalFare ?? 0),
     demoEarnings: Number(demoEarnings._sum.demoRiderEarnings ?? 0),
-    demoPaidOut: Number(demoPaidOut._sum.demoRiderEarnings ?? 0),
-    demoAwaitingPayout: Number(demoEarnings._sum.demoRiderEarnings ?? 0) - Number(demoPaidOut._sum.demoRiderEarnings ?? 0),
+    demoPaidOut: paidOut,
+    demoAwaitingPayout: Number(demoEarnings._sum.demoRiderEarnings?.minus(paidOut) ?? 0),
     vehicleClass: rider?.riderProfile?.vehicleClass,
     vehiclePlate: rider?.riderProfile?.vehiclePlate,
   });
