@@ -40,7 +40,7 @@ export async function deliverReceiptEmails(db: PrismaClient) {
         const result = await transport.sendMail({ from: { name: "Fetch-It", address: sender }, to: booking.customer.email,
           messageId: `<receipt-${id}@${sender.split("@")[1]}>`,
           subject: `${simulated ? "Test booking receipt" : "Payment receipt"} - ${booking.refCode}`,
-          text: `Hello ${booking.customer.name},\n\n${simulated ? "Your test payment was recorded. No money was charged." : "Your payment is confirmed."} Your Fetch-It receipt is attached.\n\nBooking: ${booking.refCode}\nAmount: ${booking.currency} ${Number(booking.totalFare).toFixed(2)}\n\nThank you for choosing Fetch-It.`,
+          text: `Hello ${booking.customer.name},\n\n${simulated ? "Your test payment was recorded. No money was charged." : "Your payment is confirmed."} Your Fetch-It receipt is attached.\n\nBooking: ${booking.refCode}\nAmount: ${booking.currency} ${booking.totalFare.minus(booking.rewardDiscount).toFixed(2)}\n\nThank you for choosing Fetch-It.`,
           attachments: [{ filename: `fetchit-${booking.refCode.replace(/[^a-zA-Z0-9-]/g, "")}.pdf`, content: Buffer.from(pdf), contentType: "application/pdf" }],
         });
         if (!result.accepted?.length) throw new Error("Email was not accepted.");

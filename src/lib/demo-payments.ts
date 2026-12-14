@@ -63,10 +63,11 @@ export async function resolveDemoCheckout(db: PrismaClient, checkoutId: string, 
     const now = new Date();
     const status = outcome === "SUCCEEDED" ? "PAID" : outcome === "FAILED" ? "FAILED" : "UNPAID";
     const reference = `DEMO-${checkout.id}`;
+    const payableAmount = booking.totalFare.minus(booking.rewardDiscount);
     await tx.demoCheckout.update({ where: { id: checkoutId }, data: { status: outcome as "SUCCEEDED" | "FAILED" | "CANCELLED", resolvedAt: now } });
     const updated = await tx.booking.update({ where: { id: booking.id }, data: { paymentStatus: status, paymentReference: reference,
-      ...(outcome === "SUCCEEDED" ? { paidAt: now, receiptEmailQueuedAt: now, receiptEmailNextAttemptAt: now, customerPaidAt: now, customerPaidAmount: booking.totalFare } : {}) } });
-    await tx.paymentEvent.create({ data: { bookingId: booking.id, actorId: actor.uid, actorName: actor.name, actorRole: "CUSTOMER", action: `DEMO_CHECKOUT_${outcome}`, amount: outcome === "SUCCEEDED" ? booking.totalFare : null, fromStatus: booking.paymentStatus, toStatus: status, reference, reason: "Simulated checkout; no real money moved." } });
+      ...(outcome === "SUCCEEDED" ? { paidAt: now, receiptEmailQueuedAt: now, receiptEmailNextAttemptAt: now, customerPaidAt: now, customerPaidAmount: payableAmount } : {}) } });
+    await tx.paymentEvent.create({ data: { bookingId: booking.id, actorId: actor.uid, actorName: actor.name, actorRole: "CUSTOMER", action: `DEMO_CHECKOUT_${outcome}`, amount: outcome === "SUCCEEDED" ? payableAmount : null, fromStatus: booking.paymentStatus, toStatus: status, reference, reason: "Simulated checkout; no real money moved." } });
     return updated;
   }, { maxWait: 10000, timeout: 20000 }).then(booking => {
     if (booking?.paymentStatus === "PAID") scheduleReceiptDelivery(db);
@@ -81,7 +82,7 @@ export async function cancelDemoPayment(tx: Prisma.TransactionClient, booking: B
   await tx.demoCheckout.updateMany({ where: { bookingId: booking.id, status: "PENDING" }, data: { status: "CANCELLED", resolvedAt: new Date() } });
   const status = booking.paymentStatus === "PAID" ? "REFUNDED" : booking.paymentStatus === "REFUNDED" ? "REFUNDED" : "UNPAID";
   await tx.booking.update({ where: { id: booking.id }, data: { paymentStatus: status, demoCommission: null, demoRiderEarnings: null } });
-  if (status !== booking.paymentStatus) await tx.paymentEvent.create({ data: { bookingId: booking.id, actorId: actor.uid, actorName: actor.name, actorRole: actor.role, action: status === "REFUNDED" ? "DEMO_REFUND_RECORDED" : "DEMO_CHECKOUT_CANCELLED", amount: status === "REFUNDED" ? booking.totalFare : null, fromStatus: booking.paymentStatus, toStatus: status, reason: "Booking cancelled; simulated funds only." } });
+  if (status !== booking.paymentStatus) await tx.paymentEvent.create({ data: { bookingId: booking.id, actorId: actor.uid, actorName: actor.name, actorRole: actor.role, action: status === "REFUNDED" ? "DEMO_REFUND_RECORDED" : "DEMO_CHECKOUT_CANCELLED", amount: status === "REFUNDED" ? booking.customerPaidAmount ?? booking.totalFare : null, fromStatus: booking.paymentStatus, toStatus: status, reason: "Booking cancelled; simulated funds only." } });
 }
 
 export async function recordDemoPayout(db: PrismaClient, id: string, actor: Actor, body: { reference?: unknown; reason?: unknown }) {

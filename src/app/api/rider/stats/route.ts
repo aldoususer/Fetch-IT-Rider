@@ -54,7 +54,7 @@ export async function GET(request: Request) {
 
   const [demoEarnings, demoPaidOut] = await Promise.all([
     db.booking.aggregate({ where: { riderId: session.uid, status: "DELIVERED", paymentStatus: "PAID", paymentMethod: { not: "CASH" } }, _sum: { demoRiderEarnings: true } }),
-    db.booking.aggregate({ where: { riderId: session.uid, demoPayoutAt: { not: null } }, _sum: { demoRiderEarnings: true } }),
+    db.booking.aggregate({ where: { riderId: session.uid, status: "DELIVERED", paymentStatus: "PAID", paymentMethod: { not: "CASH" }, demoPayoutAt: { not: null } }, _sum: { demoRiderEarnings: true } }),
   ]);
   const matchedOffers = !feePause && rider ? await db.booking.findMany({
     where: { riderId: session.uid, status: "MATCHED", OR: [{ assignmentExpiresAt: null }, { assignmentExpiresAt: { gt: new Date() } }] },

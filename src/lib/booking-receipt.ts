@@ -166,7 +166,7 @@ export async function buildBookingReceipt(booking: ReceiptBooking, issuedAt = ne
   draws.push((page, height) => page.drawRectangle({
     x: MARGIN, y: height - totalTop - 62, width: contentWidth, height: 62, color: PALE,
   }));
-  drawText(reward > 0 ? "CASH DUE" : "TOTAL FARE", MARGIN + 14, y + 10, 8, bold, GREEN);
+  drawText(reward > 0 ? "TOTAL AFTER VOUCHER" : "TOTAL FARE", MARGIN + 14, y + 10, 8, bold, GREEN);
   const totalText = money(amountDue);
   const totalSize = Math.min(24, (contentWidth - 28) / bold.widthOfTextAtSize(totalText, 1));
   drawText(totalText, MARGIN + 14, y + 25, totalSize, bold, GREEN);

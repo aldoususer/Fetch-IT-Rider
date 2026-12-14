@@ -45,7 +45,7 @@ export function JobPreview({ job, onAccept, onReleased, acceptanceBlock }: { job
         <summary>Booking details<ChevronDown size={16} aria-hidden="true"/></summary>
         <p className="rd-help">Requested {formatJobTime(job.createdAt)} · PH time</p>
         {savedFare && <p className="rd-help">Fetch-It booking fee ₱{savedFare.bookingFee.toFixed(2)}</p>}
-        {!cash && <p className="rd-help">Customer total ₱{job.totalFare.toFixed(2)} · Online payment</p>}
+        {!cash && <p className="rd-help">Customer total ₱{cashDue.toFixed(2)} · Online payment</p>}
         {job.dispatch?.pickupEtaSeconds != null && <p className="rd-help">Pickup estimate excludes live traffic.</p>}
       </details>
     </div>
