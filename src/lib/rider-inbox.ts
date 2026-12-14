@@ -7,6 +7,7 @@ export async function riderInbox(db: PrismaClient, userId: string) {
     refCode: item.body.split(' · ')[0], type: item.category, title: item.sourceId.startsWith('rider:assigned:') ? (item.category === 'RIDE' ? 'New ride offer' : 'New delivery offer') : item.title,
     body: item.sourceId.startsWith('rider:assigned:') ? 'Tap to review the pickup and fare.' : item.body.split(' · ').slice(1).join(' · '),
     kind: item.sourceId.startsWith('rider:reward-payout:') ? 'reward-payout'
+      : item.sourceId.startsWith('rider:online-payout:') ? 'online-payout'
       : item.sourceId.startsWith('rider:new:') ? 'new' : item.sourceId.startsWith('rider:cancelled:') ? 'cancelled' : 'offered',
     createdAt: item.createdAt.toISOString(), read: !!item.readAt, history: item.status === 'CANCELLED' }));
 }

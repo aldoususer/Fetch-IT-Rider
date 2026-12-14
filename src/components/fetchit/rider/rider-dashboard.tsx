@@ -11,7 +11,7 @@ import { useRiderNavigation, type RiderTab } from "@/hooks/use-rider-navigation"
 import { useBookingRecovery } from "@/hooks/use-booking-recovery";
 import { useRiderAlerts } from "@/hooks/use-rider-alerts";
 import { RiderNotifications } from "./rider-notifications";
-import type { RiderAlert } from "@/lib/rider-alerts";
+import { isRiderPayoutAlert, type RiderAlert } from "@/lib/rider-alerts";
 import { PickupProgress } from "./pickup-progress";
 import type { PickupProgress as SavedPickupProgress } from "@/lib/pickup-progress";
 import { PickupQrScanner } from "./pickup-qr-scanner";
@@ -352,7 +352,7 @@ export function RiderDashboard() {
   async function openNotification(item: Pick<RiderAlert, 'bookingId' | 'kind'>, restoring = false, beforeOpen?: () => void) {
     if (!restoring && !canLeaveJob()) throw new Error('Your current job is still open.');
     const request = ++navigationRequest.current;
-    if (item.kind === 'reward-payout') {
+    if (isRiderPayoutAlert(item)) {
       beforeOpen?.();
       navigation.navigate('earnings');
       return;

@@ -1,6 +1,10 @@
 export type AlertJob = { id: string; refCode: string; type: string; status: string; createdAt: string; updatedAt: string; scheduledAt: string | null };
 export type RiderAlert = { id: string; bookingId: string; refCode: string; type?: string; title: string; body: string; createdAt: string; read: boolean; history: boolean; kind?: string; serverId?: string };
 export type AlertSnapshot = { checkedAt: string; available: AlertJob[]; assigned: AlertJob[]; notifications?: RiderAlert[] };
+
+export function isRiderPayoutAlert(item: Pick<RiderAlert, 'kind'>) {
+  return item.kind === 'online-payout' || item.kind === 'reward-payout';
+}
 type Dismissals = { clearedThrough?: string; dismissed?: Record<string, string> };
 export type AlertState = Dismissals & { startedAt: string; checkedAt: string; available: string[]; statuses: Record<string, string>; seen: string[]; items: RiderAlert[] };
 export function readRiderAlertState(value: unknown): AlertState | null {

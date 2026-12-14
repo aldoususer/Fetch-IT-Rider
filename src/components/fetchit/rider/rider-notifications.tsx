@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import type { useRiderAlerts } from '@/hooks/use-rider-alerts';
 import { useToast } from '@/hooks/use-toast';
-import type { RiderAlert } from '@/lib/rider-alerts';
+import { isRiderPayoutAlert, type RiderAlert } from '@/lib/rider-alerts';
 import { SlowRequestFeedback } from '../shared/slow-request-feedback';
 import { RiderServiceBadge, riderServiceForReference } from './rider-service';
 
@@ -29,10 +29,10 @@ export function RiderNotifications({ alerts, onOpen }: { alerts: ReturnType<type
   const pendingMessage = deleting ? 'Deleting notifications…' : busy ? 'Opening booking…' : reading ? 'Marking notifications as read…' : '';
   const successMessage = feedback === 'cleared' ? 'All notifications deleted' : feedback === 'deleted' ? 'Notification deleted' : 'Notifications marked as read';
   const emptyMessage = feedback === 'deleted' || feedback === 'cleared'
-    ? { title: successMessage, detail: 'New job updates will appear here.', Icon: CircleCheck }
+    ? { title: successMessage, detail: 'Job and payout updates will appear here.', Icon: CircleCheck }
     : connecting ? { title: 'Checking for updates…', Icon: LoaderCircle }
     : offline ? { title: 'You’re offline', detail: 'Reconnect to check for new notifications.', Icon: WifiOff }
-    : { title: 'You’re all caught up', detail: 'New job updates will appear here.', Icon: Bell };
+    : { title: 'You’re all caught up', detail: 'Job and payout updates will appear here.', Icon: Bell };
 
   async function markAllRead() {
     if (readPending.current) return;
@@ -90,7 +90,7 @@ export function RiderNotifications({ alerts, onOpen }: { alerts: ReturnType<type
     }}>
       <DialogHeader>
         <DialogTitle ref={title} tabIndex={-1}>Notifications</DialogTitle>
-        <DialogDescription className="sr-only">Job updates and alert settings.</DialogDescription>
+        <DialogDescription className="sr-only">Job and payout updates, and alert settings.</DialogDescription>
         <Button size="icon" variant="ghost" aria-label="Notification settings" aria-expanded={settingsOpen} aria-controls="rider-notification-settings" onClick={()=>setSettingsOpen(value=>!value)}><Settings size={18} aria-hidden="true"/></Button>
       </DialogHeader>
       {hasItems && <div className="rd-alert-toolbar">
@@ -136,7 +136,7 @@ export function RiderNotifications({ alerts, onOpen }: { alerts: ReturnType<type
           pending.current = false;
           setBusy(false);
         }
-        }}><RiderServiceBadge type={service}/><strong>{item.title}{!item.read && <span aria-label="Unread"> ●</span>}</strong><span>{item.refCode} · {item.body}</span><small>{new Date(item.createdAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} · PH time</small></button>
+        }}>{!isRiderPayoutAlert(item) && <RiderServiceBadge type={service}/>}<strong>{item.title}{!item.read && <span aria-label="Unread"> ●</span>}</strong><span>{item.refCode} · {item.body}</span><small>{new Date(item.createdAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} · PH time</small></button>
           <Button type="button" size="icon" variant="ghost" className="rd-alert-delete text-destructive" aria-label={`Delete notification for ${item.refCode}`} title="Delete notification" disabled={actionsDisabled || confirmClear} onClick={() => void deleteNotifications(item)}><Trash2 size={17} aria-hidden="true"/></Button>
         </div>;
       })}</div>}

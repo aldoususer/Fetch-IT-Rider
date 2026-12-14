@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { advanceRiderAlerts, dismissRiderAlerts, readRiderAlertState, mergeRiderInbox, riderAlertIdentity, visibleRiderAlerts, type AlertSnapshot, type AlertState, type RiderAlert } from '@/lib/rider-alerts';
+import { advanceRiderAlerts, dismissRiderAlerts, isRiderPayoutAlert, readRiderAlertState, mergeRiderInbox, riderAlertIdentity, visibleRiderAlerts, type AlertSnapshot, type AlertState, type RiderAlert } from '@/lib/rider-alerts';
 import { enableRiderPush, disableRiderPush, ensureRiderPush, riderPushState } from '@/lib/rider-push';
 import { useVisiblePoll } from './use-visible-poll';
 import { useToast } from './use-toast';
@@ -61,7 +61,12 @@ export function useRiderAlerts(userId: string) {
     // Background subscriptions show an OS notification. Keep one alert surface
     // for those events; local scheduled reminders still use the in-app toast.
     const toastItems = fresh.filter(item => !browserEnabled || !['new','cancelled','offered'].includes(item.kind ?? ''));
-    if (toastItems.length) toast({ title: toastItems.length > 1 ? `${toastItems.length} rider updates` : toastItems[0].title, description: toastItems.map(item => item.refCode).join(' · ') });
+    const [firstToast] = toastItems;
+    if (firstToast) toast({
+      title: toastItems.length > 1 ? `${toastItems.length} rider updates` : firstToast.title,
+      description: toastItems.length === 1 && isRiderPayoutAlert(firstToast)
+        ? firstToast.body : toastItems.map(item => item.refCode).join(' · '),
+    });
   }, 5000);
   async function saveServerRead(ids: string[], signal?: AbortSignal) {
     if (!ids.length) return;
