@@ -540,7 +540,7 @@ export function RiderDashboard() {
           : !jobErrors[listKey] && <EmptyJobs tab="active" connected={connected} isOnline={stats?.isOnline ?? null} onFindJobs={() => navigation.navigate('available')} onActiveJobs={() => navigation.navigate('active')} onGoOnline={() => void toggleOnline(true)} onResume={() => setOnlineSetupOpen(true)}/>)}
         {tab === 'earnings' && user && <div className="rd-earnings-view">
           <RiderCashActivity key={user.id} riderId={user.id} onPaymentUpdate={() => void loadStats()}/>
-          {!!stats && (stats.demoEarnings > 0 || stats.demoAwaitingPayout > 0 || stats.demoPaidOut > 0) && <details className="rd-online-earnings"><summary>Online test transactions</summary><p>Earned {pesos.format(stats.demoEarnings)} · Awaiting review {pesos.format(stats.demoAwaitingPayout)} · Payouts {pesos.format(stats.demoPaidOut)}</p></details>}
+          {!!stats && (stats.demoEarnings > 0 || stats.demoAwaitingPayout > 0 || stats.demoPaidOut > 0) && <details className="rd-online-earnings"><summary>Online test transactions</summary><p>Earned {pesos.format(stats.demoEarnings)} · Payouts {pesos.format(stats.demoPaidOut)}</p></details>}
         </div>}
         {tab !== 'earnings' && jobsCheckedAt && (!connected || reconnecting || jobErrors[listKey]) && <p className="rd-sync">Last checked {new Date(jobsCheckedAt).toLocaleTimeString('en-PH',{timeZone:'Asia/Manila',hour:'numeric',minute:'2-digit'})} · PH time</p>}
       </div>

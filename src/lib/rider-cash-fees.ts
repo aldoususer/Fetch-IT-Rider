@@ -1,3 +1,4 @@
+import { onlineFunding } from "./online-funding";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { calculateCashFeeTotals } from "./rider-cash-fee-calculation";
 import { riderFeeDeadline } from "./rider-fee-deadline";
@@ -45,6 +46,16 @@ export async function readRiderCashActivity(db: PrismaClient, riderId: string, p
       if (booking.demoPayoutAt) rewardTestPaidCents += amount;
       else rewardTestPendingCents += amount;
     }
+    // Keep voucher funding separate from cash collected and the rider's fee debt.
+    const onlineWhere = { riderId, status: "DELIVERED", paymentStatus: "PAID", paymentMethod: { not: "CASH" },
+      currency: "PHP", demoPayoutAt: null, demoRiderEarnings: { gt: 0 } } satisfies Prisma.BookingWhereInput;
+    const onlineTotal = await tx.booking.aggregate({ where: onlineWhere, _sum: { demoRiderEarnings: true } });
+    const online = await tx.booking.findMany({
+      where: { ...onlineWhere, rewardDiscount: { gt: 0 } },
+      select: { demoRiderEarnings: true, rewardDiscount: true },
+    });
+    const onlineCredits = online.reduce((sum, row) =>
+      sum + onlineFunding(row.demoRiderEarnings, row.rewardDiscount).rewardCents, 0);
     const ledger = await tx.riderFeeRemittance.aggregate({ where: { riderId }, _sum: { amount: true } });
     const remittedCents = Math.round(Number(ledger._sum.amount ?? 0) * 100);
     const outstanding = Math.max(0, feeCents - remittedCents) / 100;
@@ -71,6 +82,8 @@ export async function readRiderCashActivity(db: PrismaClient, riderId: string, p
       collected: collectedCents / 100,
       riderEarnings: (collectedCents - feeCents + rewardCreditCents) / 100,
       rewardCredits: rewardCreditCents / 100,
+      onlineAwaiting: Number(onlineTotal._sum.demoRiderEarnings ?? 0),
+      onlineRewardCredits: onlineCredits / 100,
       rewardTestPaid: rewardTestPaidCents / 100,
       rewardTestPending: rewardTestPendingCents / 100,
       bookingFees: feeCents / 100,

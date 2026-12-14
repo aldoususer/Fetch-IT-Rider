@@ -31,13 +31,22 @@ export function RiderCashActivity({ riderId, onPaymentUpdate }: { riderId: strin
   const offline = sync.status === "offline";
   const unavailable = sync.status === "reconnecting";
   const totals = loaded?.totals;
+  const onlineEarnings = totals?.onlineAwaiting ?? 0;
   const switchingPage = loaded?.page !== page;
   return <section aria-label="Cash earnings">
     {totals ? <>
       <div className="rd-drive-card rd-earn-hero">
-        <div><h2>Net earnings</h2><strong className="rd-earn-total">{pesos.format(totals.riderEarnings)}</strong>{totals.rewardCredits > 0 && <p>Includes {pesos.format(totals.rewardCredits)} in reward credits</p>}</div>
+        <div><h2>Cash job earnings</h2><strong className="rd-earn-total">{pesos.format(totals.riderEarnings)}</strong>{totals.rewardCredits > 0 && <p>Includes {pesos.format(totals.rewardCredits)} in reward credits</p>}</div>
         <Wallet className="rd-drive-icon" size={28} aria-hidden="true"/>
       </div>
+      {onlineEarnings > 0 && <section className="rd-fee-panel" aria-label="Online job earnings">
+        <h2>Awaiting payout · Test</h2>
+        <dl className="mt-3 space-y-2">
+          <div className="flex justify-between"><dt>Online</dt><dd>{pesos.format(onlineEarnings - (totals.onlineRewardCredits ?? 0))}</dd></div>
+          <div className="flex justify-between"><dt>Reward credits</dt><dd>{pesos.format(totals.onlineRewardCredits ?? 0)}</dd></div>
+          <div className="flex justify-between font-semibold"><dt>Total pending</dt><dd>{pesos.format(onlineEarnings)}</dd></div>
+        </dl>
+      </section>}
       <div className="rd-panel-columns rd-earn-columns">
         <section className="rd-fee-panel" aria-labelledby="rider-booking-fees">
           <div className="rd-balance">
